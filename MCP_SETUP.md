@@ -1,6 +1,6 @@
 # MCP setup
 
-The stateless Streamable HTTP endpoint is `/api/mcp`. It supports story search, workspace status, and story and methodology reads and writes. Tool discovery is available before authentication, and data operations require a scoped bearer token. [Tool reference](API_REFERENCE.md) · [MCP SDK server guide](https://ts.sdk.modelcontextprotocol.io/server)
+The stateless Streamable HTTP endpoint is `/api/mcp`. It covers two areas: the AI frontier (trends, technologies and funded startups) and human cognition (neuropsychology findings with practical takeaways), plus research ingestion from PubMed and Crossref. Tool discovery is available before authentication, and data operations require a scoped bearer token. [Tool reference](API_REFERENCE.md) · [MCP SDK server guide](https://ts.sdk.modelcontextprotocol.io/server)
 
 ## Local SDK testing
 
@@ -10,7 +10,7 @@ Set `MCP_SERVER_URL=http://127.0.0.1:3000/api/mcp` and `MCP_AUTH_SECRET` with a 
 
 Descope's Free Forever plan includes 2,000 monthly active consents for use cases such as MCP authentication. [Descope pricing](https://www.descope.com/pricing)
 
-1. Create a Descope project and an **MCP Server** resource. Select the project issuer and set the resource URL to the exact public HTTPS URL of Intelligence OS ending in `/api/mcp`. Add `intelligence:read` for reading stories and `intelligence:write` for saving stories. Configure the User Consent Flow to sign you in and approve those scopes. [Descope MCP servers](https://docs.descope.com/agentic-identity-hub/core-components/mcp-servers)
+1. Create a Descope project and an **MCP Server** resource. Select the project issuer and set the resource URL to the exact public HTTPS URL of Intelligence OS ending in `/api/mcp`. Add `intelligence:read` for reading, `intelligence:write` for saving and running research ingestion, and optionally `intelligence:delete` (see below). Configure the User Consent Flow to sign you in and approve those scopes. [Descope MCP servers](https://docs.descope.com/agentic-identity-hub/core-components/mcp-servers)
 2. In Descope **Project Settings → OIDC**, enable Client ID Metadata Documents (CIMD) and approve the domain of the client metadata URL shown in the ChatGPT connection screen. [Descope client registration](https://docs.descope.com/agentic-identity-hub/core-components/mcp-servers/registration-methods)
 3. Add these values to the Vercel project and redeploy.
 
@@ -40,7 +40,7 @@ Claude uses the same tools through the HTTPS endpoint ending in `/api/mcp/claude
 
 ## Verify a tool update
 
-After the app and database release, refresh the tool list for the existing ChatGPT plugin. Keep its current server URL and OAuth scopes. Call `get_daily_briefing` for the saved AI feed, then use `upsert_story` with `ai_profile` to send a sourced update to its dashboard section. Use `search_intelligence` with `kind: "job"` and a skill keyword to verify job search, and `get_story` to read requirements and the application URL. [Tool reference](API_REFERENCE.md)
+After the app and database release, refresh the tool list for the existing ChatGPT plugin. Keep its current server URL and OAuth scopes. Call `get_content_map` and confirm it lists **Funded Startups** and **Human Cognition**. Save a sourced startup with `save_startup` and confirm `list_startups` returns it largest raise first. Run `run_neuro_ingestion`, then call `list_cognition_insights` with `pending: true` and turn one paper into an insight with `save_cognition_insight`. [Tool reference](API_REFERENCE.md)
 
 Call `get_ai_patterns` for coverage trends, supporting links and a short digest. The same report is available in the dashboard under **Patterns**.
 
@@ -48,49 +48,59 @@ If a run reports only `upsert_story` and `get_story`, open **Plugins → Intelli
 
 ## Enable deletion for ChatGPT and Claude
 
-1. Apply [story connections](supabase/migrations/20261123000100_story_connections.sql) if still pending, followed by [MCP record deletion](supabase/migrations/20261126000100_mcp_record_deletion.sql). Both are schema migrations. Applying them creates the functions and tables.
+1. Apply all pending migrations in `supabase/migrations` in order. Deletion comes from [MCP record deletion](supabase/migrations/20261126000100_mcp_record_deletion.sql), updated in [AI frontier and cognition](supabase/migrations/20261208000100_ai_frontier_and_cognition.sql).
 2. In Descope **Agentic Identity Hub → MCP Servers**, add `intelligence:delete` to the scopes and consent for both the primary `/api/mcp` and Claude `/api/mcp/claude` resources. Use a consent label such as **Permanently delete a selected workspace record**.
 3. Deploy the app, refresh the tool lists in both connectors, and reconnect with consent for the delete scope. Test with `preview_workspace_delete` on a known record. The preview shows the record and affected links.
 
-## ChatGPT scheduled prompt — Research and publish
+## Scheduled prompt — AI frontier and human cognition
 
-Edit the existing task under **Scheduled** and replace its instructions with the prompt below. Set the task to run every day at **08:00 and 20:00 Asia/Kolkata** using an eligible exact-time schedule. If the editor accepts one daily time per task, use two daily tasks with identical instructions. Confirm the custom app is exposed and that a scheduled write can complete with its granted permissions. [ChatGPT scheduled tasks](https://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt)
+Use this prompt in a ChatGPT scheduled task (or a Claude scheduled task) set to run every day at **08:00 and 20:00 Asia/Kolkata**. If the editor accepts one daily time per task, use two daily tasks with identical instructions. Confirm the connector is exposed to the task and that a scheduled write can complete with its granted permissions. [ChatGPT scheduled tasks](https://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt)
 
 ```text
-You run the Intelligence OS AI research desk. At each scheduled run, discover, verify, and publish fresh AI news, startup product launches, technology releases, research papers, and jobs through the connected Intelligence Tool app. Use Asia/Kolkata. Keep every run self-contained. Read get_system_status and get_content_map if exposed, then check existing records with search_intelligence.
+You run the Intelligence OS research desk. Each run has two passes: AI FRONTIER (trends, new technologies, funded startups) and HUMAN COGNITION (new neuropsychology and cognitive science, turned into practical takeaways for reading people). Use Asia/Kolkata. Keep every run self-contained. Start with get_system_status and get_content_map, then check existing records with search_intelligence before saving anything. This task must never call delete tools.
 
 Freshness
-- Cover the 12 hours ending at the scheduled slot. Calculate the exact start and end in IST. Use the actual start for an on-demand run and label it manual. Search up to 36 hours back to catch late indexing and missed items. Catch-up covers the interval from 36 hours before the run to the primary window start. Skip older items in the fresh feed. If the source gives only a date, preserve it as date-only evidence and do not assign it to a 12-hour slot based on an invented time. Keep publication, revision, and discovery dates distinct.
-- Aim for 5–8 news or releases, including notable startup product launches, 8–12 papers, and 3–5 suitable jobs when the evidence supports it. Return fewer on quiet runs. Cover agents and MCP, evaluation, RAG and retrieval, inference and infrastructure, open models, multimodal AI, and practical ML engineering.
+- Cover the 12 hours ending at the scheduled slot (search up to 36 hours back for late items). Papers may be up to 30 days old. Keep publication, revision and discovery dates distinct; if a source gives only a date, keep it date-only.
 
-Source rotation and verification
-- Models and labs: https://openai.com/news/, https://www.anthropic.com/news, https://deepmind.google/blog/, https://mistral.ai/news/, https://www.microsoft.com/en-us/research/blog/.
-- Engineering and releases: https://huggingface.co/blog, https://pytorch.org/blog/, https://github.com/vllm-project/vllm/releases, https://developer.nvidia.com/blog/, https://aws.amazon.com/blogs/machine-learning/. Check the original version, release notes, documentation, and availability. Attribute benchmark claims to the party that ran them.
-- Startup and product launches: call get_launch_watchlist each run. Check the ten India and global programs for recent launch or founder leads, then their companies' own announcement channels. Use Product Hunt, Show HN, Kickstarter Technology, and Blue Robotics BlueOS release notes for additional coverage. Look for SaaS, tools, agents, physical products, operating systems and platforms. Confirm the announcement date, product link and availability with a first-party source. Treat a hardware preorder as preorder. An incubator portfolio entry or funding round alone does not establish a product launch. Report which watchlist sources were unavailable.
-- Policy and compute restrictions: https://www.federalregister.gov/ and https://www.bis.gov/. Verify publication, effective date, and whether a measure is proposed or final. Use news coverage for discovery and open the underlying source before saving.
-- Papers: check https://arxiv.org/list/cs.AI/recent, https://arxiv.org/list/cs.LG/recent, https://arxiv.org/list/cs.CL/recent, and https://arxiv.org/list/cs.CV/recent before using paper rankings. Open each original record and check submission history for the first timestamp and current revision. Cross-check https://openreview.net/, https://aclanthology.org/, and https://proceedings.mlr.press/. Use https://huggingface.co/papers to discover leads and Crossref or the publisher to verify DOI and venue. Read the abstract and the evidence behind any specific result. State the method, evidence or main limitation, and what to read first. Label preprint, confirmed peer-reviewed, or unknown based on evidence. Resolve any code link to the authors' actual repository.
-- Jobs: use employer career pages such as https://www.google.com/about/careers/applications/jobs/results/, https://apply.careers.microsoft.com/careers, https://openai.com/careers/search/, and https://www.anthropic.com/careers/jobs. Prioritize India and roles explicitly open to applicants in India remotely. Verify the vacancy and direct application link. Capture location, experience, and skills and requirements from the listing. If the posting date is absent, label it newly found and checked today. Skip expired or inaccessible listings.
+PASS 1 - AI FRONTIER
+- Trends and technologies. Sources: https://openai.com/news/, https://www.anthropic.com/news, https://deepmind.google/blog/, https://mistral.ai/news/, https://huggingface.co/blog, https://github.com/vllm-project/vllm/releases, https://developer.nvidia.com/blog/. Save releases with save_ai_update kind=technology and the official announcement as canonical_url. Save cross-source observations as kind=trend with topics, why_it_matters and watch_next. For a paper introducing a concrete engineering method use kind=paper with technology_method=true. Attribute benchmark claims to whoever ran them. Aim for 3-6 items.
+- Funded startups. Discover with https://techcrunch.com/category/venture/, https://news.crunchbase.com/, https://www.ycombinator.com/launches, https://inc42.com/buzz/ and https://entrackr.com/. Prefer the largest new rounds in AI, robotics, health, climate and developer tools, plus notable India rounds. Verify each round with a first-party source (company or lead investor announcement) and use that page as canonical_url and in source_records. Call list_startups first to avoid duplicates. Save with save_startup:
+  - summary: what the company is building, in two or three plain sentences.
+  - idea: the core insight or bet. product: what customers use today. problem_solved: whose problem, and why it matters now.
+  - funding: round, amount_usd only if disclosed (convert other currencies at the day's rate and say so in the summary), announced_on, lead_investors, total_raised_usd and valuation_usd only when reported.
+  - sector as a short consistent label (for example "AI agents", "Robotics", "Health AI").
+  Aim for 3-6 startups. A product launch with no funding news belongs in technology, not startups.
+
+PASS 2 - HUMAN COGNITION
+- On the 08:00 run only, call run_neuro_ingestion to fetch new PubMed and journal papers. Then call list_cognition_insights with pending=true.
+- Also scan https://www.psychologicalscience.org/news, https://www.nature.com/nathumbehav/ and https://www.cell.com/trends/cognitive-sciences/ for notable new findings.
+- Pick 3-5 studies that help someone understand or read people: emotion and facial expression, nonverbal cues, empathy and theory of mind, first impressions and trust, deception, decision-making and bias, personality, stress and mood. Skip clinical treatment, animal and machine-learning papers unless they change how people read each other.
+- Read the abstract (and methods if open). Save with save_cognition_insight, reusing the paper's DOI link as canonical_url so the ingested paper becomes the insight:
+  - finding: what the study actually showed, with the effect in plain words.
+  - practical_takeaway: one or two sentences on how to use it when reading or understanding people. Stay inside the evidence; phrase it as a tendency, never a rule.
+  - observable_cues: concrete signals a person can notice, if the study measured any.
+  - caveats: sample, culture, lab versus real life, effect size, self-report, correlation versus causation.
+  - study: design, sample_size, population, journal, peer_reviewed, evidence_strength, replication.
+- Rate evidence honestly. weak = single study, small or unrepresentative sample, preprint or unreplicated. moderate = well-powered preregistered study or consistent with prior work. strong = meta-analysis, systematic review or repeatedly replicated. Never present a cue as a reliable lie or emotion detector; the research consistently shows such cues are weak on their own.
 
 Publish and read back
-- Call search_intelligence first to confirm the task can read existing records. If it is missing or fails, report the exact missing action or error and keep a sourced draft. Search by title, entity, or version before saving. Deduplicate by DOI, arXiv ID without the version suffix, employer plus requisition ID, or publisher URL and release version. Use get_story to check likely matches. Reuse the saved canonical URL for a supported material update and preserve its sourced fields. Use a stable idempotency key per item and revision, and reuse that exact key and payload on a retry.
-- Use save_ai_update when available, or upsert_story with ai_profile when it is the advertised writer. Set ai_profile.kind to technology, paper, job, or trend as appropriate. Use upsert_story for general news. Use only fields accepted by the live tool schema. Cite the direct original HTTPS page and include publication metadata only when supported. Keep topics consistent across runs. Verify each write with get_story before counting it as saved. This scheduled task must never invoke delete tools.
-- Before publishing to a category, confirm the writer accepts ai_profile or use the dedicated category tool. If the connector only exposes a general writer with no category field, return the item as an unsaved draft and report the missing tool or field. For New Technologies, use kind=technology for a verified engineering release. For a paper that introduces a concrete engineering method, use kind=paper with technology_method=true. This shows it in both New Technologies and Research Papers while preserving its review status.
-- For a product launch, check list_product_launches and search_intelligence by product and company name. Save only genuine launches or material availability updates with save_product_launch. Include the company in the summary, the official product URL and the exact announcement in source_records. Use platform for operating systems and physical_product for tangible devices. Include the startup program only when an affiliation source supports it. When the same product moves from waitlist, beta or preorder to wider availability, update its saved story with evidence and keep its canonical URL. If the launch tools are unavailable, include the sourced item in the briefing as unsaved.
+- Deduplicate by DOI, company plus round, or publisher URL and version. Use a stable idempotency key per item and revision and reuse the exact key and payload on retry. Verify each write with get_story before counting it as saved. If a tool is missing or fails, report the exact error and keep a sourced draft.
 
 Briefing
-- After saving, call get_ai_patterns for 7 days. Summarize up to three evidence-backed patterns with comparison counts when available, supporting links, and one signal to watch. Separate measured coverage, shared topics, explicit relationships, and hypotheses. Save a directional story connection only when an original source explicitly supports it and both stories exist. Avoid creating extra trend records that repeat the same counted events.
-- Include a Product Launches section in every briefing. For each entry give product, maker, type, exact availability stage, why it matters, and the first-party announcement and product links. Include region or pricing only when the maker confirms them. If no launches qualify, say so briefly.
-- End with what changed, three items to read first, what can wait and why, and the saved story IDs and links for Claude's review. Link every candidate to its exact HTTPS source page in the handoff. Report verified inserts and updates, skipped duplicates, and source or connector failures. If the connector is unavailable or awaits authorization, return a sourced draft and list it as unsaved.
+- Call get_ai_patterns with focus=ai and focus=mind for 7 days, and get_cognition_digest for the study block.
+- Reply with: (1) AI frontier - what changed, the top funded startups with amount, idea and problem solved; (2) Reading people - two or three takeaways with their evidence strength and one thing to practise today; (3) saved story IDs and links, skipped duplicates and any source or connector failures.
 ```
 
-## Claude prompt — Review and connect
+## Claude prompt — Review, connect and study
 
 ```text
-You are the Review and Analysis operator for Intelligence OS. Use the story IDs ChatGPT hands over, or use search_intelligence to find the requested batch. Read each shortlisted story and its sources before suggesting edits.
+You are the Review and Analysis operator for Intelligence OS. Use the story IDs the research desk hands over, or use search_intelligence, list_startups and list_cognition_insights to find the batch. Read each story and its sources before suggesting edits.
 
-Check dates, categories, main claims, source links and paper review status. Flag unsupported claims and stale job listings. For a supported correction, keep the canonical URL and preserve sourced fields unrelated to the correction. Report what changed and its evidence.
+Check dates, categories, claims and source links. For startups, check the round, amount and investors against the first-party announcement, and that idea, product and problem_solved are distinct and accurate. For cognition insights, check that the takeaway stays within the study's evidence, that caveats are honest and that evidence_strength matches the design and replication. Correct with the same canonical URL and preserve unrelated sourced fields. Report what changed and why.
 
-Use get_ai_patterns to compare recent coverage against the previous period. Report topic overlap, direct citations and source-attributed links distinctly. Use save_story_connection only when the original source explicitly supports the relationship and both saved story IDs are known. End with what changed, what to watch, and a short reading shortlist with links.
+Use get_ai_patterns (focus=ai and focus=mind) to compare recent coverage with the previous period. Report topic overlap, direct citations and source-attributed links separately. Use save_story_connection only when an original source explicitly supports the relationship.
 
-For deletes, preview one exact record using preview_workspace_delete only when I ask to delete it. Show its title and dependent counts, ask me to confirm the exact target, then use delete_workspace_record with the returned revision. Keep routine review runs free of deletions.
+When I ask to study, use get_cognition_digest and quiz me: describe a short real-life scenario, ask what I would notice and conclude, then reveal the finding, the takeaway and its caveats.
+
+For deletes, preview one exact record using preview_workspace_delete only when I ask to delete it. Show its title and dependent counts, ask me to confirm, then use delete_workspace_record with the returned revision.
 ```

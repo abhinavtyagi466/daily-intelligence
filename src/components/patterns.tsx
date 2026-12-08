@@ -1,20 +1,21 @@
 import { ArrowLeftRight, ArrowRight, ChartNoAxesCombined } from "lucide-react";
 import Link from "next/link";
-import type { PatternReport } from "@/lib/pattern-schema";
+import type { PatternFocus, PatternReport } from "@/lib/pattern-schema";
 
 const dateFormat = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
 const formatDay = (date: string) => dateFormat.format(new Date(date));
-const labels = { trend: "Trend", technology: "Technology", paper: "Paper", development: "News" };
+const labels = { trend: "Trend", technology: "Technology", startup: "Startup", cognition: "Cognition", paper: "Paper", development: "News" };
+const focusLabels: Record<PatternFocus, string> = { all: "Everything", ai: "AI frontier", mind: "Human cognition" };
 
 export function PatternDigest({ report, days }: { report: PatternReport | null; days: number }) {
   return (
     <section className="panel pattern-digest">
       <div className="panel-heading">
-        <h2><ChartNoAxesCombined size={17} /> AI coverage briefing</h2>
+        <h2><ChartNoAxesCombined size={17} /> Coverage briefing</h2>
         <Link href={`/?view=patterns&range=${days}`}>Explore patterns</Link>
       </div>
       {report?.summary.length ? <ul className="digest-list">{report.summary.slice(0, 2).map((line) => <li key={line}>{line}</li>)}</ul>
-        : <p className="panel-note">Recurring topics appear here as you save related AI news, trends and papers.</p>}
+        : <p className="panel-note">Recurring topics appear here as you save related AI updates, startups, insights and papers.</p>}
     </section>
   );
 }
@@ -36,8 +37,9 @@ export async function ObservedTrends({ data, days }: { data: Promise<PatternRepo
   );
 }
 
-export function PatternExplorer({ report, days }: { report: PatternReport | null; days: number }) {
-  if (!report) return <section className="panel"><p className="panel-note">Apply the AI patterns migration to enable coverage analysis.</p></section>;
+export function PatternExplorer({ report, days, focus }: { report: PatternReport; days: number; focus: PatternFocus }) {
+  const path = (values: { range?: number; focus?: PatternFocus }) =>
+    `/?${new URLSearchParams({ view: "patterns", range: String(values.range ?? days), focus: values.focus ?? focus })}`;
 
   const currentLabel = `${formatDay(report.current.from)}–${formatDay(report.current.through)}`;
   const previousLabel = `${formatDay(report.previous.from)}–${formatDay(report.previous.through)}`;
@@ -48,14 +50,21 @@ export function PatternExplorer({ report, days }: { report: PatternReport | null
       <section className="panel" aria-labelledby="pattern-heading">
         <div className="panel-heading analytics-heading">
           <div>
-            <h2 id="pattern-heading">How AI coverage changed</h2>
+            <h2 id="pattern-heading">How coverage changed</h2>
             <p className="muted">{report.current.stories} saved updates in the current period and {report.previous.stories} in the previous period.</p>
           </div>
-          <nav className="range-tabs" aria-label="Pattern date range">
-            {[7, 14, 30].map((range) => (
-              <Link key={range} href={`/?view=patterns&range=${range}`} scroll={false} aria-current={range === days ? "true" : undefined}>{range} days</Link>
-            ))}
-          </nav>
+          <div className="tab-groups">
+            <nav className="range-tabs" aria-label="Pattern focus">
+              {(Object.keys(focusLabels) as PatternFocus[]).map((value) => (
+                <Link key={value} href={path({ focus: value })} scroll={false} aria-current={value === focus ? "true" : undefined}>{focusLabels[value]}</Link>
+              ))}
+            </nav>
+            <nav className="range-tabs" aria-label="Pattern date range">
+              {[7, 14, 30].map((range) => (
+                <Link key={range} href={path({ range })} scroll={false} aria-current={range === days ? "true" : undefined}>{range} days</Link>
+              ))}
+            </nav>
+          </div>
         </div>
         {report.patterns.length ? (
           <div className="pattern-chart">

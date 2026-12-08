@@ -1,46 +1,84 @@
 import { Activity, Search } from "lucide-react";
 import Link from "next/link";
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
+import { AwaitingTakeaways, CognitionCards, CognitionDomainTabs, cognitionHref, type CognitionFilters } from "@/components/cognition-feed";
 import { DashboardShell, sections, type View } from "@/components/dashboard-shell";
 import { RunResearchButton } from "@/components/dashboard-controls";
 import { DashboardOverview } from "@/components/dashboard-overview";
-import { LaunchWatchlist } from "@/components/launch-watchlist";
-import { MarketResearchPanel } from "@/components/market-research";
 import { ObservedTrends, PatternExplorer } from "@/components/patterns";
 import { localTime, RunSummary, StoryFeed } from "@/components/research-feed";
+import { StartupCards, TopRaises } from "@/components/startups-board";
 import { Button } from "@/components/ui/button";
+import { patternFocus } from "@/lib/pattern-schema";
 import { getAIPatterns } from "@/lib/patterns";
-import { listMarketResearch } from "@/lib/research";
-import { launchType, launchTypeLabels } from "@/lib/story-schema";
-import { listRuns, listSources, listStories } from "@/lib/stories";
+import { getAIWorkspaceSnapshot } from "@/lib/research";
+import { cognitionDomain, evidenceStrength, fundingRound, fundingRoundLabels, mindDomains } from "@/lib/story-schema";
+import { listRuns, listSources, listStories, type StoryListOptions } from "@/lib/stories";
 import { requireDashboardAccess } from "@/lib/supabase/session";
 
 export const maxDuration = 60;
 const pageSize = 12;
 
 const subtitles: Record<View, string> = {
-  overview: "Track emerging AI trends, technology releases, job openings and new research.",
+  overview: "AI frontier and human cognition in one place: what is new, who is funded, and what the research says about people.",
   trends: "Follow emerging AI topics, the evidence behind them, and what to watch next.",
-  patterns: "Compare AI trends, find related topics, and trace links between developments.",
-  technologies: "Track technology releases, startup launches, and research-backed engineering methods.",
-  jobs: "Compare role requirements, skills and locations. Open the original listing to check availability and apply.",
+  technologies: "Track technology releases and research-backed engineering methods.",
+  startups: "Recently funded startups: what they are building, the problem they solve, and who backed them.",
+  cognition: "New findings in neuropsychology and cognitive science, each with a practical takeaway for reading people better.",
+  papers: "Browse AI and cognition papers, with links to the paper and code when available.",
+  patterns: "Compare recurring topics across periods, find related themes, and trace links between developments.",
   stories: "Search all saved updates and open their original sources.",
-  papers: "Browse indexed papers and submitted preprints, with links to the paper and code when available.",
-  research: "Revisit saved research methodologies and their measurements.",
   sources: "Inspect registered research feeds and submitted reference origins.",
   health: "Review the status and record counts of recent ingestion runs.",
 };
+
+function Pagination({ page, count, href }: { page: number; count: number; href: (page: number) => string }) {
+  const pages = Math.max(1, Math.ceil(count / pageSize));
+  if (pages <= 1 && page <= 1) return null;
+  return (
+    <nav className="pagination" aria-label="Results pages">
+      {page > 1 && <Link href={href(Math.min(page - 1, pages))}>Previous</Link>}
+      <span>Page {page} of {pages}</span>
+      {page < pages && <Link href={href(page + 1)}>Next</Link>}
+    </nav>
+  );
+}
+
+function SearchPanel({ view, label, query, count, filters, children }: {
+  view: View; label: string; query: string; count: number; filters?: ReactNode; children: ReactNode;
+}) {
+  return (
+    <section className="panel">
+      <div className="panel-heading search-heading">
+        <form method="get" className={filters ? "search-form filter-search" : "search-form"}>
+          <input type="hidden" name="view" value={view} />
+          {filters}
+          <label className="search-input"><Search size={17} /><span className="sr-only">Search {label}</span>
+            <input name="q" type="search" key={query} defaultValue={query} placeholder="Search keywords" maxLength={120} />
+          </label>
+          <Button variant="outline" type="submit">Search</Button>
+        </form>
+        <span className="muted">{count.toLocaleString("en-IN")} results</span>
+      </div>
+      {children}
+    </section>
+  );
+}
 
 export default async function Dashboard({ searchParams }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { client, role } = await requireDashboardAccess();
   const params = await searchParams;
+  const param = (name: string) => typeof params[name] === "string" ? params[name] : undefined;
   const section = sections.find(({ id }) => id === params.view) ?? sections[0];
   const view = section.id;
-  const query = typeof params.q === "string" ? params.q.trim().slice(0, 120) : "";
-  const candidate = typeof params.page === "string" ? Number(params.page) : 1;
+  const query = param("q")?.trim().slice(0, 120) ?? "";
+  const candidate = Number(param("page") ?? 1);
   const page = Number.isSafeInteger(candidate) ? Math.max(1, Math.min(candidate, 10000)) : 1;
+  const link = (values: Record<string, string | undefined>) => `/?${new URLSearchParams(
+    Object.entries({ view, ...(query ? { q: query } : {}), ...values }).filter((entry): entry is [string, string] => entry[1] !== undefined),
+  )}`;
 
   let body;
   if (view === "overview") {
@@ -48,54 +86,98 @@ export default async function Dashboard({ searchParams }: {
     body = <DashboardOverview client={client} days={selectedRange} />;
   } else if (view === "patterns") {
     const days = params.range === "14" ? 14 : params.range === "30" ? 30 : 7;
-    body = <PatternExplorer report={await getAIPatterns(client, days)} days={days} />;
-  } else if (view === "research") {
-    body = <MarketResearchPanel notes={await listMarketResearch(client, 20)} />;
+    const focus = patternFocus.catch("all").parse(param("focus"));
+    body = <PatternExplorer report={await getAIPatterns(client, days, true, focus)} days={days} focus={focus} />;
+  } else if (view === "startups") {
+    const sort = param("sort") === "recent" ? "recent" : "funding";
+    const round = fundingRound.safeParse(param("round")).data;
+    const options: StoryListOptions = { kind: "startup", query, round, sort, page, size: pageSize };
+    const [feed, top] = await Promise.all([
+      listStories(client, options),
+      page === 1 && !query && !round ? listStories(client, { kind: "startup", sort: "funding", size: 8, withCount: false }) : null,
+    ]);
+    body = (
+      <div className="panel-stack">
+        {top && <TopRaises stories={top.stories} />}
+        <SearchPanel view={view} label={section.label} query={query} count={feed.count} filters={<>
+          <select className="filter-select" name="sort" aria-label="Sort startups" key={`sort-${sort}`} defaultValue={sort}>
+            <option value="funding">Largest raise first</option>
+            <option value="recent">Most recent first</option>
+          </select>
+          <select className="filter-select" name="round" aria-label="Funding round" key={`round-${round}`} defaultValue={round ?? ""}>
+            <option value="">All rounds</option>
+            {fundingRound.options.map((value) => <option value={value} key={value}>{fundingRoundLabels[value]}</option>)}
+          </select>
+        </>}>
+          <StartupCards stories={feed.stories} query={query} />
+          <Pagination page={page} count={feed.count} href={(next) => link({ sort, round, page: String(next) })} />
+        </SearchPanel>
+      </div>
+    );
+  } else if (view === "cognition") {
+    const filters: CognitionFilters = {
+      domain: cognitionDomain.safeParse(param("domain")).data,
+      strength: evidenceStrength.safeParse(param("strength")).data,
+      learn: param("learn") === "1",
+      query,
+    };
+    const [feed, pending, snapshot] = await Promise.all([
+      listStories(client, { kind: "cognition", cognitionDomain: filters.domain, strength: filters.strength, query, page, size: pageSize }),
+      listStories(client, { kind: "paper", domainCodes: mindDomains, size: 6 }),
+      getAIWorkspaceSnapshot(client, 30),
+    ]);
+    const counts = Object.fromEntries(snapshot.cognition_domains.map(({ domain, count }) => [domain, count]));
+    body = (
+      <div className="panel-stack">
+        <section className="panel cognition-controls">
+          <CognitionDomainTabs filters={filters} counts={counts} />
+          <div className="feed-meta">
+            <Link href={cognitionHref({ ...filters, learn: !filters.learn })} className="learn-toggle" aria-pressed={filters.learn}>
+              {filters.learn ? "Learning mode on: takeaways hidden until you reveal them" : "Turn on learning mode"}
+            </Link>
+          </div>
+        </section>
+        <SearchPanel view={view} label={section.label} query={query} count={feed.count} filters={<>
+          {filters.domain && <input type="hidden" name="domain" value={filters.domain} />}
+          {filters.learn && <input type="hidden" name="learn" value="1" />}
+          <select className="filter-select" name="strength" aria-label="Evidence strength" key={`strength-${filters.strength}`} defaultValue={filters.strength ?? ""}>
+            <option value="">Any evidence</option>
+            <option value="strong">Strong evidence</option>
+            <option value="moderate">Moderate evidence</option>
+            <option value="weak">Weak evidence</option>
+          </select>
+        </>}>
+          <CognitionCards stories={feed.stories} filters={filters} />
+          <Pagination page={page} count={feed.count} href={(next) => `${cognitionHref(filters)}&page=${next}`} />
+        </SearchPanel>
+        <AwaitingTakeaways stories={pending.stories} count={pending.count} />
+      </div>
+    );
   } else if (view === "stories" || "kind" in section) {
     const kind = "kind" in section ? section.kind : undefined;
-    const parsedLaunch = launchType.safeParse(params.launch);
-    const launch = kind === "technology" ? (params.launch === "all" ? "all" : parsedLaunch.data) : undefined;
+    const area = kind === "paper" ? (param("area") === "ai" ? "ai" : param("area") === "mind" ? "mind" : undefined) : undefined;
+    const domainCodes = area === "mind" ? mindDomains : area === "ai" ? ["ai-ml", "startups"] : undefined;
     const trendDays = 14;
     const observed = kind === "trend" && page === 1 && !query
-      ? getAIPatterns(client, trendDays, false).catch(() => {
+      ? getAIPatterns(client, trendDays, false, "ai").catch(() => {
         console.error("Could not load tracked coverage on AI Trends");
         return null;
       })
       : null;
-    const feed = await listStories(client, { query, page, size: pageSize, kind, launch });
-    const pages = Math.max(1, Math.ceil(feed.count / pageSize));
-    const url = (newPage: number) => `/?${new URLSearchParams({ view, ...(query ? { q: query } : {}), ...(launch ? { launch } : {}), page: String(newPage) })}`;
+    const feed = await listStories(client, { query, page, size: pageSize, kind, domainCodes });
     body = (
       <div className="panel-stack">
         {observed && <Suspense fallback={null}><ObservedTrends data={observed} days={trendDays} /></Suspense>}
-        {kind === "technology" && <LaunchWatchlist />}
-        <section className="panel">
-          <div className="panel-heading search-heading">
-            <form method="get" className={kind === "technology" ? "search-form launch-search" : "search-form"}>
-              <input type="hidden" name="view" value={view} />
-              {kind === "technology" && (
-                <select className="launch-filter" name="launch" aria-label="Filter new technologies" key={launch} defaultValue={launch ?? ""}>
-                  <option value="">All technologies</option>
-                  <option value="all">All product launches</option>
-                  {launchType.options.map((type) => <option value={type} key={type}>{launchTypeLabels[type]}</option>)}
-                </select>
-              )}
-              <label className="search-input"><Search size={17} /><span className="sr-only">Search {section.label}</span>
-                <input name="q" type="search" key={query} defaultValue={query} placeholder={kind === "job" ? "Search role, company, location or skill" : "Search keywords"} maxLength={120} />
-              </label>
-              <Button variant="outline" type="submit">Search</Button>
-            </form>
-            <span className="muted">{feed.count.toLocaleString("en-IN")} results</span>
-          </div>
-          {feed.setupRequired
-            ? <p className="panel-note">Apply the AI tracker migration to enable this category.</p>
-            : <StoryFeed stories={feed.stories} query={query} kind={kind} onlyLaunches={Boolean(launch)} />}
-          {(pages > 1 || page > 1) && <nav className="pagination" aria-label="Results pages">
-            {page > 1 && <Link href={url(Math.min(page - 1, pages))}>Previous</Link>}
-            <span>Page {page} of {pages}</span>
-            {page < pages && <Link href={url(page + 1)}>Next</Link>}
-          </nav>}
-        </section>
+        <SearchPanel view={view} label={section.label} query={query} count={feed.count} filters={kind === "paper" ? (
+          <select className="filter-select" name="area" aria-label="Paper area" key={`area-${area}`} defaultValue={area ?? ""}>
+            <option value="">All papers</option>
+            <option value="ai">AI and computing</option>
+            <option value="mind">Cognition and neuroscience</option>
+          </select>
+        ) : undefined}>
+          <StoryFeed stories={feed.stories} query={query} kind={kind} />
+          <Pagination page={page} count={feed.count} href={(next) => link({ area, page: String(next) })} />
+        </SearchPanel>
       </div>
     );
   } else if (view === "sources") {
@@ -112,7 +194,6 @@ export default async function Dashboard({ searchParams }: {
             </li>
           ))}
         </ul>
-        <Link href="/?view=research" className="panel-link">Saved methodologies</Link>
       </section>
     );
   } else {
@@ -121,7 +202,7 @@ export default async function Dashboard({ searchParams }: {
       <section className="panel">
         <div className="panel-heading"><h2>Recent runs</h2></div>
         {runs.length ? runs.map((run) => <RunSummary key={run.id} run={run} />)
-          : <div className="empty"><Activity size={24} /><h3>No runs recorded</h3><p>Run Crossref ingestion from Command Center to get started.</p></div>}
+          : <div className="empty"><Activity size={24} /><h3>No runs recorded</h3><p>Use Run Research Now on the Command Center to fetch PubMed and journal papers.</p></div>}
       </section>
     );
   }
@@ -130,7 +211,7 @@ export default async function Dashboard({ searchParams }: {
     <DashboardShell selected={view}>
       <div className="page-heading">
         <div><h1>{section.label}</h1><p>{subtitles[view]}</p></div>
-        {view === "overview" && role === "operator" && <RunResearchButton />}
+        {(view === "overview" || view === "cognition") && role === "operator" && <RunResearchButton />}
       </div>
       {body}
     </DashboardShell>

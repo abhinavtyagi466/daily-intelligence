@@ -27,9 +27,9 @@ try {
   await page.getByRole("heading", { name: "Command Center", exact: true }).waitFor();
 
   await page.getByRole("button", { name: "Run Research Now" }).click();
-  await page.locator(".run-message").filter({ hasText: /Added \d+ new stories from Crossref|No new stories/ })
+  await page.locator(".run-message").filter({ hasText: /Added \d+ new papers|No new papers/ })
     .waitFor({ timeout: 75_000 });
-  await page.getByRole("link", { name: "Research Library", exact: true }).click();
+  await page.getByRole("link", { name: "Research Papers", exact: true }).first().click();
   const paperLink = page.locator(".feed h3 a").first();
   await paperLink.waitFor();
   const storyId = (await paperLink.getAttribute("href")).split("/").at(-1);
@@ -40,7 +40,7 @@ try {
   const fetched = await client.callTool({ name: "get_story", arguments: { story_id: storyId } });
   assert(!fetched.isError, JSON.stringify(fetched.content));
   assert(fetched.structuredContent.story.research_papers.doi);
-  assert(fetched.structuredContent.story.story_sources.some((source) => source.source.name === "Crossref"));
+  assert(fetched.structuredContent.story.story_sources.some((source) => ["Crossref", "PubMed"].includes(source.source.name)));
 
   const title = "Crossref REST API documentation";
   const sourceUrl = "https://www.crossref.org/documentation/retrieve-metadata/rest-api/";
@@ -48,7 +48,7 @@ try {
     canonical_url: sourceUrl,
     title,
     summary: "Crossref documents how to retrieve bibliographic metadata using its REST API.",
-    domains: ["computing"],
+    domains: ["ai-ml"],
     source_records: [{ source_name: "Crossref documentation", source_url: sourceUrl, source_title: title }],
     idempotency_key: randomUUID(),
   };
@@ -62,7 +62,7 @@ try {
   await page.getByRole("heading", { name: "Source records", exact: true }).waitFor();
   await page.getByRole("button", { name: "Sign out" }).click();
   await page.waitForURL("**/login");
-  console.log("Passed browser login, live Crossref ingestion, MCP read/write, idempotency, dashboard display and sign-out.");
+  console.log("Passed browser login, live PubMed and Crossref ingestion, MCP read/write, idempotency, dashboard display and sign-out.");
 } finally {
   await client.close();
   await browser.close();

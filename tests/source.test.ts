@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { crossref } from "../src/lib/ingestion/crossref";
-import { canonicalUrl, storyUpsertInput } from "../src/lib/story-schema";
+import { crossref, summarize } from "../src/lib/ingestion/crossref";
+import { parsePubmedArticle, pubmed } from "../src/lib/ingestion/pubmed";
+import { canonicalUrl, cognitionInput, startupInput, storyUpsertInput } from "../src/lib/story-schema";
 
 test("normalizes Crossref metadata while preserving a resolvable DOI and source link", () => {
   const { story, paper } = crossref.normalize({
     DOI: "10.1162/TACL.A.643",
     title: ["Accelerating Language Model Workflows with <scp>Prompt Choreography</scp>"],
     type: "journal-article",
+    ISSN: ["2307-387X"],
     published: { "date-parts": [[2026, 3, 16]] },
     author: [{ given: "Author", family: "Name" }],
   });
@@ -15,7 +17,76 @@ test("normalizes Crossref metadata while preserving a resolvable DOI and source 
   assert.equal(story.canonical_url, "https://doi.org/10.1162/tacl.a.643");
   assert.equal(story.source_records[0].source_url, "https://api.crossref.org/works/10.1162/tacl.a.643");
   assert.equal(story.published_at, "2026-03-16T00:00:00.000Z");
+  assert.deepEqual(story.domains, ["ai-ml"]);
+  assert.match(story.summary, /did not share an abstract/);
   assert.deepEqual(paper.authors, ["Author Name"]);
+});
+
+test("uses the Crossref abstract as the summary and files journals under their domain", () => {
+  const { story } = crossref.normalize({
+    DOI: "10.1016/j.neuropsychologia.2026.01.001",
+    title: ["Gaze and recall"],
+    abstract: "<jats:title>Abstract</jats:title><jats:p>Participants looked away more often while recalling difficult items &#x2014; an effect seen in 3 studies.</jats:p>",
+    type: "journal-article",
+    ISSN: ["0028-3932"],
+  });
+  assert.equal(story.summary, "Participants looked away more often while recalling difficult items — an effect seen in 3 studies.");
+  assert.deepEqual(story.domains, ["neuroscience"]);
+  assert.equal(summarize("One. Two three four five.", 12), "One. Two…");
+});
+
+const pubmedXml = `
+  <MedlineCitation Status="MEDLINE"><PMID Version="1">40000001</PMID>
+  <Article><Journal><Title>Emotion (Washington, D.C.)</Title></Journal>
+    <ArticleTitle>Reading &lt;i&gt;micro&lt;/i&gt; expressions in conversation.</ArticleTitle>
+    <ELocationID EIdType="doi" ValidYN="Y">10.1037/EMO0001234</ELocationID>
+    <Abstract><AbstractText Label="BACKGROUND">People infer feelings from faces.</AbstractText>
+      <AbstractText Label="RESULTS">Accuracy was 58% (n = 412), barely above chance.</AbstractText></Abstract>
+    <AuthorList><Author><LastName>Rao</LastName><ForeName>Priya</ForeName></Author><Author><CollectiveName>Emotion Lab</CollectiveName></Author></AuthorList>
+    <PublicationTypeList><PublicationType UI="D016428">Journal Article</PublicationType><PublicationType UI="D017418">Meta-Analysis</PublicationType></PublicationTypeList>
+    <ArticleDate DateType="Electronic"><Year>2026</Year><Month>11</Month><Day>30</Day></ArticleDate>
+  </Article></MedlineCitation>
+  <PubmedData><ReferenceList><Reference><ArticleIdList><ArticleId IdType="doi">10.9999/cited</ArticleId></ArticleIdList></Reference></ReferenceList></PubmedData>`;
+
+test("parses a PubMed article into a cognition paper with its own DOI and abstract", () => {
+  const parsed = parsePubmedArticle(pubmedXml);
+  assert.deepEqual(parsed, {
+    pmid: "40000001", doi: "10.1037/emo0001234",
+    title: "Reading micro expressions in conversation",
+    abstract: "Background: People infer feelings from faces. Results: Accuracy was 58% (n = 412), barely above chance.",
+    journal: "Emotion (Washington, D.C.)", published_at: "2026-11-30T00:00:00.000Z",
+    authors: ["Priya Rao", "Emotion Lab"], publication_type: "meta-analysis",
+  });
+  const { story, paper } = pubmed.normalize(parsed);
+  assert.equal(story.canonical_url, "https://doi.org/10.1037/emo0001234");
+  assert.deepEqual(story.domains, ["psychology"]);
+  assert.equal(story.source_records[0].source_url, "https://pubmed.ncbi.nlm.nih.gov/40000001/");
+  assert.equal(paper.publication_type, "meta-analysis");
+  assert.throws(() => pubmed.normalize({ ...parsed, doi: undefined }), "Articles without a DOI are skipped");
+});
+
+const sourced = {
+  canonical_url: "https://example.org/announcement", title: "Example", summary: "Example",
+  domains: ["startups"], idempotency_key: "test-key",
+  source_records: [{ source_name: "Example", source_url: "https://example.org/announcement?utm_source=x", source_title: "Example" }],
+} as const;
+
+test("startup and cognition inputs require their evidence and honest structure", () => {
+  const startup = {
+    company: "Example", sector: "Robotics", idea: "Idea", product: "Product", problem_solved: "Problem",
+    funding: { round: "seed", amount_usd: 4_000_000 },
+  };
+  assert.equal(startupInput.safeParse({ ...sourced, startup }).success, true);
+  assert.equal(startupInput.safeParse({ ...sourced, startup, source_records: [{ ...sourced.source_records[0], source_url: "https://example.org/other" }] }).success, false);
+  assert.equal(startupInput.safeParse({ ...sourced, startup: { ...startup, funding: { round: "seed", amount_usd: -1 } } }).success, false);
+  const cognition = {
+    finding: "Finding", domain: "emotion", practical_takeaway: "Takeaway", caveats: "Small sample",
+    study: { design: "experiment", peer_reviewed: true, evidence_strength: "weak" },
+  };
+  const parsed = cognitionInput.parse({ ...sourced, domains: ["cognition"], cognition });
+  assert.equal(parsed.cognition.study.replication, "unknown");
+  assert.equal(cognitionInput.safeParse({ ...sourced, domains: ["cognition"], cognition: { ...cognition, caveats: undefined } }).success, false);
+  assert.equal(cognitionInput.safeParse({ ...sourced, domains: ["cognition"], cognition: { ...cognition, domain: "astrology" } }).success, false);
 });
 
 test("normalizes optional transport noise and rejects incomplete or unsafe story inputs", () => {
@@ -29,5 +100,6 @@ test("normalizes optional transport noise and rejects incomplete or unsafe story
     source_records: [{ source_name: "Example", source_url: "javascript:alert(1)", source_title: "example" }],
     idempotency_key: "test-key",
   }).success, false);
+  assert.equal(storyUpsertInput.safeParse({ ...sourced, domains: ["geopolitics"] }).success, false);
   assert.throws(() => crossref.normalize({ DOI: "invalid", title: ["Example"] }));
 });

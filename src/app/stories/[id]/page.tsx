@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DashboardShell, sections } from "@/components/dashboard-shell";
-import { localTime, storyDate } from "@/components/research-feed";
-import { launchWatchlist } from "@/lib/launch-sources";
-import { launchStageLabels, launchTypeLabels, storyKind, storyReference } from "@/lib/story-schema";
+import { EvidenceBadge, formatUsd, localTime, storyDate } from "@/components/research-feed";
+import {
+  cognitionDomainLabels, fundingRoundLabels, replicationLabels, storyKind, storyReference, studyDesignLabels,
+} from "@/lib/story-schema";
 import { getStory } from "@/lib/stories";
 import { requireDashboardAccess } from "@/lib/supabase/session";
 import { storyTodayLabel } from "@/lib/workspace-date";
@@ -22,10 +23,9 @@ export default async function StoryDetail({ params }: { params: Promise<{ id: st
   const reviewStatus = indexedPaper && indexedPaper.peer_review_status !== "unknown"
     ? indexedPaper.peer_review_status : submittedPaper?.peer_review_status ?? "unknown";
   const publicationType = indexedPaper?.publication_type ?? submittedPaper?.publication_type;
-  const job = profile?.kind === "job" ? profile.job : undefined;
   const docsUrl = profile?.kind === "technology" ? profile.docs_url : undefined;
-  const launch = profile?.kind === "technology" ? profile.launch : undefined;
-  const launchProgram = launchWatchlist.programs.find(({ id }) => id === launch?.incubator_id);
+  const startup = profile?.kind === "startup" ? profile.startup : undefined;
+  const cognition = profile?.kind === "cognition" ? profile.cognition : undefined;
   const codeUrl = profile?.kind === "paper" ? profile.code_url : undefined;
   const kind = storyKind(story);
   const todayLabel = storyTodayLabel(story.original_published_at, story.first_seen_at);
@@ -46,8 +46,9 @@ export default async function StoryDetail({ params }: { params: Promise<{ id: st
       <section className="panel detail-panel">
         <div className="panel-heading"><h2>Summary</h2>
           <div className="entry-links">
-            <a href={story.canonical_url} target="_blank" rel="noreferrer">{kind === "paper" ? "Open paper" : launch ? "Launch announcement" : "Open original"}</a>
+            <a href={story.canonical_url} target="_blank" rel="noreferrer">{kind === "paper" || cognition ? "Open paper" : startup ? "Funding announcement" : "Open original"}</a>
             {docsUrl && <a href={docsUrl} target="_blank" rel="noreferrer">Documentation</a>}
+            {startup?.website && <a href={startup.website} target="_blank" rel="noreferrer">Company website</a>}
             {codeUrl && <a href={codeUrl} target="_blank" rel="noreferrer">Source code</a>}
           </div>
         </div>
@@ -60,34 +61,42 @@ export default async function StoryDetail({ params }: { params: Promise<{ id: st
           <div><dt>Peer review status</dt><dd>{reviewStatus === "peer_reviewed" ? "Peer reviewed" : reviewStatus === "preprint" ? "Preprint" : reviewStatus}</dd></div>
         </dl>}
       </section>
-      {launch && (
+      {startup && (
         <section className="panel detail-panel">
-          <div className="panel-heading"><h2>Product launch</h2><a href={launch.product_url} target="_blank" rel="noreferrer">Product site</a></div>
+          <div className="panel-heading"><h2>What they are building</h2><strong className="funding-amount">{formatUsd(startup.funding.amount_usd)}</strong></div>
           <dl className="entry-information entry-facts">
-            <div><dt>Company</dt><dd>{launch.company}</dd></div>
-            <div><dt>Type</dt><dd>{launchTypeLabels[launch.type]}</dd></div>
-            <div><dt>Availability</dt><dd>{launchStageLabels[launch.stage]}</dd></div>
-            {launch.release_on && <div><dt>Release date</dt><dd><time dateTime={launch.release_on}>{launch.release_on}</time></dd></div>}
-            {launchProgram && <div><dt>Startup program</dt><dd><a href={launchProgram.url} target="_blank" rel="noreferrer">{launchProgram.name}</a></dd></div>}
+            <div><dt>Company</dt><dd>{startup.company}</dd></div>
+            <div><dt>Sector</dt><dd>{startup.sector}</dd></div>
+            <div><dt>Idea</dt><dd>{startup.idea}</dd></div>
+            <div><dt>Product</dt><dd>{startup.product}</dd></div>
+            <div><dt>Problem solved</dt><dd>{startup.problem_solved}</dd></div>
+            <div><dt>Round</dt><dd>{fundingRoundLabels[startup.funding.round]}{startup.funding.announced_on && <> · <time dateTime={startup.funding.announced_on}>{startup.funding.announced_on}</time></>}</dd></div>
+            {startup.funding.lead_investors?.length ? <div><dt>Lead investors</dt><dd>{startup.funding.lead_investors.join(", ")}</dd></div> : null}
+            {startup.funding.total_raised_usd && <div><dt>Total raised</dt><dd>{formatUsd(startup.funding.total_raised_usd)}</dd></div>}
+            {startup.funding.valuation_usd && <div><dt>Valuation</dt><dd>{formatUsd(startup.funding.valuation_usd)}</dd></div>}
+            {startup.founders?.length ? <div><dt>Founders</dt><dd>{startup.founders.join(", ")}</dd></div> : null}
+            {(startup.hq || startup.founded) && <div><dt>Headquarters</dt><dd>{[startup.hq, startup.founded && `founded ${startup.founded}`].filter(Boolean).join(", ")}</dd></div>}
           </dl>
         </section>
       )}
-      {job && (
-        <section className="panel detail-panel">
-          <div className="panel-heading"><h2>Job requirements</h2>
-            {job.status !== "closed" && <a href={job.apply_url} target="_blank" rel="noreferrer">View application</a>}
-          </div>
-          <div className="entry-information">
-            <dl className="entry-facts">
-              <div><dt>Company</dt><dd>{job.company}</dd></div>
-              {job.location && <div><dt>Location</dt><dd>{job.location}</dd></div>}
-              {job.experience && <div><dt>Experience</dt><dd>{job.experience}</dd></div>}
-              <div><dt>Listing status</dt><dd>{job.status === "listed" ? "Listed when checked" : job.status === "closed" ? "Closed" : "Check employer site"}</dd></div>
-              {job.checked_on && <div><dt>Last checked</dt><dd><time dateTime={job.checked_on}>{job.checked_on}</time></dd></div>}
-            </dl>
-            <ul className="entry-requirements">{job.requirements.map((requirement, index) => <li key={index}>{requirement}</li>)}</ul>
-            {!!job.skills.length && <ul className="topic-list" aria-label="Skills">{job.skills.map((skill) => <li key={skill}>{skill}</li>)}</ul>}
-          </div>
+      {cognition && (
+        <section className="panel detail-panel mind-panel">
+          <div className="panel-heading"><h2>How to read people with this</h2><EvidenceBadge strength={cognition.study.evidence_strength} /></div>
+          <dl className="entry-information entry-facts">
+            <div><dt>Domain</dt><dd>{cognitionDomainLabels[cognition.domain]}</dd></div>
+            <div><dt>Finding</dt><dd>{cognition.finding}</dd></div>
+            <div><dt>Practical takeaway</dt><dd className="takeaway">{cognition.practical_takeaway}</dd></div>
+            {cognition.observable_cues?.length ? <div><dt>What you can notice</dt><dd><ul className="topic-list">{cognition.observable_cues.map((cue) => <li key={cue}>{cue}</li>)}</ul></dd></div> : null}
+            <div><dt>Caveats</dt><dd>{cognition.caveats}</dd></div>
+            <div><dt>Study</dt><dd>{[
+              studyDesignLabels[cognition.study.design],
+              cognition.study.sample_size && `n = ${cognition.study.sample_size.toLocaleString("en-IN")}`,
+              cognition.study.population,
+              cognition.study.journal,
+              cognition.study.peer_reviewed ? "peer reviewed" : "not peer reviewed",
+              replicationLabels[cognition.study.replication].toLowerCase(),
+            ].filter(Boolean).join(" · ")}</dd></div>
+          </dl>
         </section>
       )}
       {(profile?.why_it_matters || profile?.watch_next || (profile?.kind === "paper" && profile.reading_focus)) && (

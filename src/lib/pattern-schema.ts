@@ -13,7 +13,7 @@ const evidence = z.object({
   summary: z.string(),
   canonical_url: httpsUrl,
   day: z.iso.date(),
-  kind: z.enum(["trend", "technology", "paper", "development"]),
+  kind: z.enum(["trend", "technology", "startup", "cognition", "paper", "development"]),
   is_current: z.boolean(),
 });
 const connectionStory = z.object({ id: z.uuid(), title: z.string(), url: httpsUrl });
@@ -28,7 +28,12 @@ export const storyConnectionSaved = z.object({
   earlier_story_id: z.uuid(), later_story_id: z.uuid(), changed: z.boolean(),
 });
 
-export const patternInput = z.strictObject({ days: z.number().int().min(1).max(30).default(7) });
+export const patternFocus = z.enum(["all", "ai", "mind"]);
+export type PatternFocus = z.output<typeof patternFocus>;
+export const patternInput = z.strictObject({
+  days: z.number().int().min(1).max(30).default(7),
+  focus: patternFocus.default("all"),
+});
 export const patternSnapshot = z.object({
   current: period,
   previous: period,

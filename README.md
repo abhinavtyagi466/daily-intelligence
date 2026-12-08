@@ -1,6 +1,23 @@
 # Intelligence OS
 
-Milestone 1 is a private research workspace built with Next.js, Supabase and the official MCP SDK. The Command Center shows database-backed developments, citation metadata, sources and ingestion runs. Operators can fetch journal articles from Crossref. Authorized MCP clients can create, update and retrieve sourced developments.
+A private research workspace built with Next.js, Supabase and the official MCP SDK. It follows two areas:
+
+- **AI frontier.** AI trends, new technologies, and recently funded startups, each with its idea, product, the problem it solves, and a summary of what it is building.
+- **Human cognition.** New findings in neuropsychology and cognitive science. Each entry carries the finding, the strength of its evidence, and a practical takeaway for reading people better.
+
+Research papers arrive automatically from PubMed and followed Crossref journals. Claude or ChatGPT, connected over MCP, researches startups and trends and turns new papers into cognition insights. The dashboard shows everything with sources, patterns over time and system health.
+
+## Pages
+
+| Page | What it shows |
+| --- | --- |
+| Command Center | Totals, top funded startups, the latest takeaway on reading people, coverage briefing, activity and funding by sector |
+| AI Trends, New Technologies | Source-backed AI observations and releases |
+| Funded Startups | Largest disclosed raises, cards with idea, product, problem solved, round and investors, sortable by funding or date |
+| Human Cognition | Insights by domain (emotion, nonverbal cues, social cognition, decision-making and more), with an evidence badge, observable cues, caveats, a learning mode, and new papers awaiting a takeaway |
+| Research Papers | AI and cognition papers, filterable by area |
+| Patterns | Topic trends across periods, focused on AI, cognition or both |
+| All Updates, Source Explorer, System Health | Everything saved, its sources and ingestion runs |
 
 ## Local setup
 
@@ -14,13 +31,11 @@ Milestone 1 is a private research workspace built with Next.js, Supabase and the
    on conflict (user_id) do update set role = excluded.role;
    ```
 
-4. Run `npm run dev` and open `http://127.0.0.1:3000`. Sign in, select **Run Research Now**, then open Research Library or a story's detail page. Use `reader` instead of `operator` when provisioning a read-only dashboard user.
+4. Run `npm run dev` and open `http://127.0.0.1:3000`. Sign in and select **Run Research Now** to fetch PubMed and journal papers, then open **Human Cognition** or **Research Papers**. Use `reader` instead of `operator` for a read-only dashboard user.
 
 ## Verification and deployment
 
 - Run `npm run lint`, `npm run typecheck`, `npm test` and `npm run build` for repository checks.
-- Run `npm run test:source` for the live Crossref adapter and `npm run test:smoke` for the complete local browser, Supabase and MCP flow. [Testing](TESTING.md)
-- Review both migrations before applying them to any hosted database. [Database schema](DATABASE_SCHEMA.md) · [Deployment](DEPLOYMENT.md)
-- Configure an OAuth provider and verify the hosted endpoint before connecting ChatGPT. [MCP setup](MCP_SETUP.md)
-
-The next phases cover additional sources, claims and evidence verification, research analysis, entity tracking, trend detection, embeddings with pgvector, forecast outcomes, and the daily queue-backed worker.
+- Run `npm run test:source` for the live PubMed and Crossref adapters and `npm run test:smoke` for the complete local browser, Supabase and MCP flow. [Testing](TESTING.md)
+- Review the migrations before applying them to a hosted database. **Migration `20261208000100` deletes all saved content** (stories, papers, connections, runs and audit history) to start the new focus from a clean slate. Back up first if you need any of it. [Database schema](DATABASE_SCHEMA.md) · [Deployment](DEPLOYMENT.md)
+- Configure an OAuth provider, connect Claude or ChatGPT, and set up the scheduled research prompt. [MCP setup](MCP_SETUP.md)

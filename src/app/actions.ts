@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { ingestCrossref } from "@/lib/ingestion/run";
+import { ingestNeuroResearch } from "@/lib/ingestion/run";
 import { publicSupabaseConfig } from "@/lib/supabase/config";
 import { createSessionClient, getDashboardAccess } from "@/lib/supabase/session";
 
@@ -36,15 +36,16 @@ export async function runResearch(): Promise<ActionState> {
   const access = await getDashboardAccess();
   if (access?.role !== "operator") return { message: "Operator access is required." };
   try {
-    const run = await ingestCrossref(`dashboard:${access.userId}`);
+    const runs = await ingestNeuroResearch(`dashboard:${access.userId}`);
     revalidatePath("/");
-    switch (run.status) {
-      case "busy": return { message: "A Crossref run is already in progress." };
-      case "failed": return { message: "Crossref ingestion failed. See System Health for details." };
-      case "partial": return { message: `Crossref completed with errors. Added ${run.created} new stories.` };
-      case "completed":
-        return { ok: true, message: run.created ? `Added ${run.created} new stories from Crossref.` : "Crossref run completed. No new stories." };
-    }
+    const created = runs.reduce((sum, run) => sum + ("created" in run ? run.created : 0), 0);
+    const problems = runs.filter(({ status }) => status !== "completed").map(({ source, status }) =>
+      `${source} ${status === "busy" ? "is already running" : status === "failed" ? "failed" : "completed with errors"}`);
+    const added = created ? `Added ${created} new papers.` : "No new papers.";
+    if (problems.length === runs.length && !created) return { message: `${problems.join("; ")}. See System Health for details.` };
+    return problems.length
+      ? { message: `${added} ${problems.join("; ")}.` }
+      : { ok: true, message: `Research run completed. ${added}` };
   } catch {
     revalidatePath("/");
     return { message: "The run could not be completed. Check System Health and try again." };

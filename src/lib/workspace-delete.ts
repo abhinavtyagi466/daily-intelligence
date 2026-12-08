@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 const targetFields = z.strictObject({
-  kind: z.enum(["story", "market_research", "story_connection", "story_source", "submitted_source"]),
+  kind: z.enum(["story", "story_connection", "story_source", "submitted_source"]),
   id: z.uuid(),
   related_id: z.uuid().optional(),
 });

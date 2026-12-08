@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
-import { marketGuide } from "../src/lib/market-guide";
 import { patternSnapshot } from "../src/lib/pattern-schema";
 import { storyTodayLabel, workspaceDay } from "../src/lib/workspace-date";
 import { workspaceAnalytics } from "../src/lib/research-schema";
@@ -15,7 +14,7 @@ const fixture = {
   canonical_url: "https://example.org/test-record",
   title: "Persistence test record",
   summary: "Isolated SQL test fixture.",
-  domains: ["ai-ml", "computing"],
+  domains: ["ai-ml", "startups"],
   source_records: [{
     source_name: "Test publisher",
     source_origin: "https://example.org",
@@ -45,13 +44,9 @@ before(async () => {
       'select nullif(current_setting(''request.jwt.claim.sub'', true), '''')::uuid';
     grant usage on schema auth to authenticated;
   `);
-  for (const version of [
-    "20261122000100_persistence", "20261122000200_persistence_operations", "20261122000300_research_workspace",
-    "20261122000400_ai_tracker", "20261122000500_ai_patterns",
-    "20261123000100_story_connections",
-    "20261126000100_mcp_record_deletion",
-  ]) {
-    await db.exec(await readFile(`supabase/migrations/${version}.sql`, "utf8"));
+  // Apply every migration in order, exactly as `supabase db push` would.
+  for (const file of (await readdir("supabase/migrations")).filter((name) => name.endsWith(".sql")).sort()) {
+    await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
   }
   await db.query("insert into auth.users values ($1), ($2)", [member, nonMember]);
   await db.query("insert into intelligence_private.memberships values ($1, 'operator')", [member]);
@@ -66,7 +61,7 @@ test("story, sources and audit are atomic, canonical and idempotent", async () =
     assert.equal(fresh.operation, "inserted");
     assert.deepEqual(await write(fixture), { ...fresh, replayed: true });
     await assert.rejects(write({ ...fixture, title: "Other" }), /Idempotency key/);
-    const updated = await write({ ...fixture, title: "Updated title", domains: ["computing"] }, "new-key");
+    const updated = await write({ ...fixture, title: "Updated title", domains: ["startups"] }, "new-key");
     assert.equal(updated.operation, "updated");
     assert.equal(updated.story_id, fresh.story_id);
 
@@ -151,8 +146,17 @@ test("run locks, completion and per-actor MCP quota are persisted", async () => 
     assert.equal((await db.query<{ id: string | null }>(start)).rows[0]?.id, null);
     await db.query("select public.finish_crossref_ingestion($1, 'test:operator', 'completed', 2, 1, 0, '[]')", [run.id]);
     assert.equal((await db.query<{ execution_status: string }>("select execution_status from ingestion_runs")).rows[0]?.execution_status, "completed");
-    const { rows } = await db.query<{ last_successful_fetch: Date | null }>("select last_successful_fetch from sources where enabled");
+    const { rows } = await db.query<{ last_successful_fetch: Date | null }>("select last_successful_fetch from sources where name = 'Crossref'");
     assert.ok(rows[0]?.last_successful_fetch);
+    const pubmed = "select public.start_source_ingestion('PubMed', 'test:operator') as id";
+    const { rows: [pubmedRun] } = await db.query<{ id: string }>(pubmed);
+    assert.match(pubmedRun.id, /^[0-9a-f-]{36}$/);
+    assert.equal((await db.query<{ id: string | null }>(pubmed)).rows[0]?.id, null);
+    await db.query("select public.finish_source_ingestion($1, 'test:operator', 'partial', 3, 2, 1, '[\"skipped\"]')", [pubmedRun.id]);
+    assert.deepEqual((await db.query("select execution_status, records_created from ingestion_runs where id = $1", [pubmedRun.id])).rows, [
+      { execution_status: "partial", records_created: 2 },
+    ]);
+    await assert.rejects(db.query("select public.start_source_ingestion('Unknown feed', 'test:operator')"), /no rows/);
     const quota = await db.query<{ allowed: boolean }>(
       "select public.consume_mcp_quota('test:quota') as allowed from generate_series(1, 61)",
     );
@@ -162,40 +166,22 @@ test("run locks, completion and per-actor MCP quota are persisted", async () => 
   }
 });
 
-test("market methodologies save once per change and are visible only to workspace members", async () => {
-  const sql = "select public.save_market_research($1, 'test:mcp') as result";
-  const input = [JSON.stringify(marketGuide)];
+test("consumed idempotency keys expire after the retention window", async () => {
   await db.exec("set role service_role");
   try {
-    const created = (await db.query<{ result: { research_id: string; slug: string; changed: boolean } }>(sql, input)).rows[0].result;
-    assert.equal(created.changed, true);
-    assert.deepEqual((await db.query(sql, input)).rows[0], { result: { ...created, changed: false } });
-    const updated = {
-      ...marketGuide, title: "Updated methodology",
-      content: {
-        ...marketGuide.content,
-        measurements: [{
-          label: "Test measurements", unit: "Units", coverage: "Fixture model and channel",
-          source_url: "https://example.org/test-record",
-          points: [{ date: "2026-03-16", value: 10 }, { date: "2026-03-22", value: 13 }],
-        }],
-      },
-    };
-    assert.deepEqual((await db.query(sql, [JSON.stringify(updated)])).rows[0], { result: created });
-    assert.deepEqual((await db.query("select content->'measurements' as measurements from market_research")).rows[0], {
-      measurements: updated.content.measurements,
-    });
-    assert.deepEqual((await db.query("select count(*)::int as count from audit_logs where action = 'market_research.saved'")).rows[0], { count: 2 });
+    await write({ ...fixture, canonical_url: "https://example.org/expiring-key" }, "expiring-key");
+    await db.exec("reset role");
+    await db.query("update intelligence_private.idempotency_keys set created_at = now() - interval '40 days' where key = 'expiring-key'");
+    await db.exec("set role service_role");
+    assert.deepEqual((await db.query("select public.prune_idempotency_keys(30) as removed")).rows[0], { removed: 1 });
+    assert.deepEqual((await db.query("select public.prune_idempotency_keys(30) as removed")).rows[0], { removed: 0 });
+    assert.ok((await db.query("select key from intelligence_private.idempotency_keys")).rows.length > 0);
   } finally {
     await db.exec("reset role");
   }
   await db.exec("set role authenticated");
   try {
-    await db.query("select set_config('request.jwt.claim.sub', $1, false)", [nonMember]);
-    assert.equal((await db.query("select slug from market_research")).rows.length, 0);
-    await db.query("select set_config('request.jwt.claim.sub', $1, false)", [member]);
-    assert.deepEqual((await db.query("select title from market_research")).rows, [{ title: "Updated methodology" }]);
-    await assert.rejects(db.query(sql, input), /permission denied/);
+    await assert.rejects(db.query("select public.prune_idempotency_keys(30)"), /permission denied/);
   } finally {
     await db.exec("reset role");
   }
@@ -205,14 +191,15 @@ test("activity counts and filtered keyword results respect membership and Kolkat
   const readAnalytics = async () => workspaceAnalytics.parse((await db.query<{ result: unknown }>(
     "select public.get_workspace_analytics(7) as result",
   )).rows[0].result);
-  const search = `select title, primary_domain, source_count from public.search_intelligence('isolated', array['computing'], '2026-03-16', '2026-03-16')`;
+  const search = `select title, primary_domain, source_count from public.search_intelligence('isolated', array['startups'], '2026-03-16', '2026-03-16')`;
   await db.exec("set role authenticated");
   try {
     await db.query("select set_config('request.jwt.claim.sub', $1, false)", [member]);
     const analytics = await readAnalytics();
     assert.equal(analytics.daily.length, 7);
-    assert.equal(analytics.daily.at(-1)?.count, 2);
-    assert.equal(analytics.domains.reduce((sum, { count }) => sum + count, 0), 2);
+    // Saved today by earlier tests: the fixture story and the idempotency-expiry story (the Crossref article is backdated).
+    assert.equal(analytics.daily.at(-1)?.count, 3);
+    assert.equal(analytics.domains.reduce((sum, { count }) => sum + count, 0), 3);
     assert.deepEqual((await db.query(search)).rows, [
       { title: fixture.title, primary_domain: "ai-ml", source_count: 1 },
     ]);
@@ -224,44 +211,65 @@ test("activity counts and filtered keyword results respect membership and Kolkat
   }
 });
 
-test("AI job metadata persists with the story, is searchable by skill, and tracks closure", async () => {
-  const aiJob = {
-    ...fixture, canonical_url: "https://example.org/careers/ai-engineer", title: "AI Engineer",
-    summary: "Build inference tooling.",
+test("startup and cognition profiles persist, are searchable, sort by funding, and are validated", async () => {
+  const startup = (name: string, amount?: number) => ({
+    ...fixture, canonical_url: `https://example.org/funding/${name.toLowerCase()}`, title: `${name} raises a Series B`,
+    summary: `${name} builds compliance software for hospitals.`, domains: ["startups"],
     ai_profile: {
-      kind: "job",
-      job: {
-        company: "Example Labs", location: "Bengaluru", skills: ["Python", "PyTorch"],
-        requirements: ["Deploy models in production"],
-        apply_url: "https://example.org/careers/ai-engineer", status: "listed",
+      kind: "startup",
+      startup: {
+        company: name, sector: "Health software", idea: "Automate audits", product: "Audit workspace",
+        problem_solved: "Manual compliance reviews take weeks",
+        funding: { round: "series_b", lead_investors: ["Example Ventures"], ...(amount ? { amount_usd: amount } : {}) },
+      },
+    },
+  });
+  const insight = {
+    ...fixture, canonical_url: "https://doi.org/10.5555/gaze-study", title: "Gaze aversion and recall",
+    summary: "A preregistered experiment on gaze during recall.", domains: ["cognition", "psychology"],
+    ai_profile: {
+      kind: "cognition",
+      cognition: {
+        finding: "People look away more while retrieving difficult memories.",
+        domain: "nonverbal", practical_takeaway: "Treat brief gaze aversion during a hard question as thinking, not evasion.",
+        observable_cues: ["Looking away while answering"], caveats: "Single lab sample of students.",
+        study: { design: "experiment", sample_size: 120, peer_reviewed: true, evidence_strength: "moderate", replication: "unknown" },
       },
     },
   };
   const sql = "select public.upsert_ai_story($1, 'test:mcp', $2) as result";
-  const query = "select title, kind from public.search_ai_intelligence('PyTorch', '{}', null, null, 10, 'job')";
   await db.exec("set role service_role");
   try {
-    const { rows: [{ result: saved }] } = await db.query<{ result: WriteResult }>(sql, [JSON.stringify(aiJob), "ai-job-key"]);
-    assert.equal(saved.operation, "inserted");
-    assert.deepEqual((await db.query(sql, [JSON.stringify(aiJob), "ai-job-key"])).rows[0], { result: { ...saved, replayed: true } });
-    await assert.rejects(db.query(sql, [JSON.stringify({
-      ...aiJob, ai_profile: { ...aiJob.ai_profile, job: { ...aiJob.ai_profile.job, skills: ["JAX"] } },
-    }), "ai-job-key"]), /Idempotency key/);
-    assert.deepEqual((await db.query(query)).rows, [{ title: "AI Engineer", kind: "job" }]);
-    assert.deepEqual((await db.query("select public.get_ai_workspace_snapshot(7) as snapshot")).rows[0], {
-      snapshot: { counts: { job: 1, paper: 1 }, skills: [{ name: "Python", count: 1 }, { name: "PyTorch", count: 1 }] },
+    for (const [index, entry] of [startup("Alpha", 50_000_000), startup("Beta", 200_000_000), startup("Gamma"), insight].entries()) {
+      const { rows: [{ result }] } = await db.query<{ result: WriteResult }>(sql, [JSON.stringify(entry), `profile-${index}`]);
+      assert.equal(result.operation, "inserted");
+    }
+    assert.deepEqual((await db.query<{ title: string }>(
+      "select title from stories where intelligence_kind = 'startup' order by funding_usd desc nulls last, id",
+    )).rows.map(({ title }) => title), ["Beta raises a Series B", "Alpha raises a Series B", "Gamma raises a Series B"]);
+    assert.deepEqual((await db.query("select title, kind from public.search_ai_intelligence('Example Ventures', '{}', null, null, 10, 'startup')")).rows.length, 3);
+    assert.deepEqual((await db.query("select title from public.search_ai_intelligence('evasion', '{}', null, null, 10, 'cognition')")).rows, [
+      { title: "Gaze aversion and recall" },
+    ]);
+    await db.query(sql, [JSON.stringify({ ...fixture, canonical_url: "https://example.org/method-paper", ai_profile: { kind: "paper", technology_method: true } }), "method-paper"]);
+    const { rows: [{ snapshot }] } = await db.query<{ snapshot: Record<string, unknown> }>("select public.get_ai_workspace_snapshot(7) as snapshot");
+    assert.deepEqual(snapshot, {
+      counts: { paper: 2, startup: 3, cognition: 1, technology: 1 },
+      sectors: [{ name: "Health software", count: 3, funding_usd: 250_000_000 }],
+      cognition_domains: [{ domain: "nonverbal", count: 1 }],
     });
-    await db.query(sql, [JSON.stringify({
-      ...aiJob, ai_profile: { ...aiJob.ai_profile, job: { ...aiJob.ai_profile.job, status: "closed" } },
-    }), "ai-job-closed"]);
-    assert.equal((await db.query(query)).rows.length, 0);
-    await db.query(sql, [JSON.stringify({ ...aiJob, ai_profile: { kind: "technology", docs_url: "https://example.org/docs" } }), "ai-kind-update"]);
-    await write({ ...aiJob, ai_profile: undefined }, "legacy-edits-ai-story");
-    assert.deepEqual((await db.query("select intelligence_kind from stories where id = $1", [saved.story_id])).rows[0], { intelligence_kind: "technology" });
-    await assert.rejects(db.query(sql, [JSON.stringify({
-      ...aiJob, canonical_url: "https://example.org/invalid-ai", ai_profile: { kind: "invalid" },
-    }), "invalid-ai"]), /check constraint/);
-    assert.equal((await db.query("select id from stories where canonical_url = 'https://example.org/invalid-ai'")).rows.length, 0);
+    const focused = async (focus: string) => patternSnapshot.parse((await db.query<{ result: unknown }>(
+      "select public.get_patterns(7, false, $1) as result", [focus])).rows[0].result).current.stories;
+    const [all, ai, mind] = [await focused("all"), await focused("ai"), await focused("mind")];
+    assert.equal(mind, 1);
+    assert.equal(ai + mind, all);
+    for (const [key, invalid] of [
+      ["no-funding", { ...startup("Delta"), ai_profile: { kind: "startup", startup: { company: "Delta" } } }],
+      ["text-amount", { ...startup("Epsilon"), ai_profile: { kind: "startup", startup: { company: "Epsilon", funding: { amount_usd: "lots" } } } }],
+      ["no-takeaway", { ...insight, canonical_url: "https://example.org/invalid-insight", ai_profile: { kind: "cognition", cognition: { domain: "emotion" } } }],
+      ["retired-job", { ...fixture, canonical_url: "https://example.org/retired-job", ai_profile: { kind: "job", job: { skills: [] } } }],
+    ] as const) await assert.rejects(db.query(sql, [JSON.stringify(invalid), key]), /check constraint/);
+    assert.equal((await db.query("select id from stories where canonical_url like '%delta' or canonical_url like '%invalid-insight'")).rows.length, 0);
   } finally {
     await db.exec("reset role");
   }
@@ -269,9 +277,9 @@ test("AI job metadata persists with the story, is searchable by skill, and track
   try {
     await db.query("select set_config('request.jwt.claim.sub', $1, false)", [nonMember]);
     assert.deepEqual((await db.query("select public.get_ai_workspace_snapshot(7) as snapshot")).rows[0], {
-      snapshot: { counts: {}, skills: [] },
+      snapshot: { counts: {}, sectors: [], cognition_domains: [] },
     });
-    await assert.rejects(db.query(sql, [JSON.stringify(aiJob), "blocked-ai-job"]), /permission denied/);
+    await assert.rejects(db.query(sql, [JSON.stringify(insight), "blocked-insight"]), /permission denied/);
   } finally {
     await db.exec("reset role");
   }
@@ -445,10 +453,7 @@ test("workspace record deletion previews, checks freshness, and removes only the
     const audit = await db.query<{ action: string }>("select action from audit_logs where resource_id = $1 and action = 'workspace.record_deleted'", [id]);
     assert.equal(audit.rows.length, 1);
 
-    const { rows: [note] } = await db.query<{ id: string }>("select id from market_research where slug = $1", [marketGuide.slug]);
-    const notePreview = await remove("market_research", note.id);
-    assert.equal((await remove("market_research", note.id, notePreview.revision)).status, "deleted");
-    assert.equal((await db.query("select id from market_research where id = $1", [note.id])).rows.length, 0);
+    await assert.rejects(remove("market_research", randomUUID()), /Unsupported delete target/);
     const { rows: [link] } = await db.query<{ earlier_story_id: string; later_story_id: string }>("select earlier_story_id, later_story_id from story_connections limit 1");
     const linkPreview = await remove("story_connection", link.earlier_story_id, null, link.later_story_id);
     assert.equal((await remove("story_connection", link.earlier_story_id, linkPreview.revision, link.later_story_id)).status, "deleted");

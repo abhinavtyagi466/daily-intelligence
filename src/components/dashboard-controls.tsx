@@ -32,7 +32,7 @@ export function RunResearchButton() {
     <form action={action} className="run-form">
       <Button type="submit" disabled={pending}>
         {pending ? <LoaderCircle size={15} className="spin" /> : <Play size={15} />}
-        {pending ? "Running Crossref…" : "Run Research Now"}
+        {pending ? "Fetching PubMed and Crossref…" : "Run Research Now"}
       </Button>
       <span className={state.ok ? "run-message positive" : "run-message"} aria-live="polite">{state.message}</span>
     </form>

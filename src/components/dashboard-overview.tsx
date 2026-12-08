@@ -1,14 +1,15 @@
-import { Activity } from "lucide-react";
+import { Activity, HandCoins, Lightbulb } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sections } from "./dashboard-shell";
 import { PatternDigest } from "./patterns";
 import { ReadingQueue } from "./reading-queue";
-import { RunSummary, StoryFeed } from "./research-feed";
+import { EvidenceBadge, formatUsd, RunSummary, StoryFeed } from "./research-feed";
 import { WorkspaceAnalyticsPanel } from "./workspace-analytics";
 import type { getAIPatterns } from "@/lib/patterns";
 import type { getAIWorkspaceSnapshot, getWorkspaceAnalytics } from "@/lib/research";
+import { cognitionDomainLabels, fundingRoundLabels } from "@/lib/story-schema";
 import type { listRuns, listStories } from "@/lib/stories";
 import { loadWorkspaceOverview } from "@/lib/workspace-overview";
 
@@ -17,13 +18,21 @@ function PanelLoading({ label }: { label: string }) {
 }
 
 export function DashboardOverview({ client, days }: { client: SupabaseClient; days: number }) {
-  const { feed, snapshot, analytics, patterns, runs } = loadWorkspaceOverview(client, days);
+  const { feed, snapshot, analytics, patterns, runs, funded, insight } = loadWorkspaceOverview(client, days);
   return (
     <div className="panel-stack overview-panels">
       <Suspense fallback={<PanelLoading label="Loading workspace totals…" />}>
         <OverviewMetrics data={snapshot} />
       </Suspense>
-      <Suspense fallback={<PanelLoading label="Loading AI briefing…" />}>
+      <div className="frontier-grid">
+        <Suspense fallback={<PanelLoading label="Loading funded startups…" />}>
+          <OverviewFunded data={funded} />
+        </Suspense>
+        <Suspense fallback={<PanelLoading label="Loading cognition insight…" />}>
+          <OverviewInsight data={insight} />
+        </Suspense>
+      </div>
+      <Suspense fallback={<PanelLoading label="Loading briefing…" />}>
         <OverviewBriefing data={patterns} days={days} />
       </Suspense>
       <div className="dashboard-grid">
@@ -54,12 +63,53 @@ async function OverviewMetrics({ data }: { data: ReturnType<typeof getAIWorkspac
   return (
     <div className="metric-grid ai-metric-grid">
       {sections.filter((section) => "kind" in section).map(({ label, href, kind, icon: Icon }) => (
-        <Link className="metric metric-link" href={href} key={kind}>
+        <Link className={kind === "cognition" ? "metric metric-link metric-mind" : "metric metric-link"} href={href} key={kind}>
           <div className="metric-label"><span>{label}</span><Icon size={18} /></div>
-          <strong>{snapshot ? (snapshot.counts[kind] ?? 0).toLocaleString("en-IN") : <span className="muted">Browse</span>}</strong>
+          <strong>{(snapshot.counts[kind] ?? 0).toLocaleString("en-IN")}</strong>
         </Link>
       ))}
     </div>
+  );
+}
+
+async function OverviewFunded({ data }: { data: ReturnType<typeof listStories> }) {
+  const { stories } = await data;
+  return (
+    <section className="panel">
+      <div className="panel-heading"><h2><HandCoins size={17} /> Top funded startups</h2><Link href="/?view=startups">All startups</Link></div>
+      {stories.length ? (
+        <ul className="list compact-list">
+          {stories.map((story) => story.ai_profile?.kind === "startup" && (
+            <li key={story.id}>
+              <Link href={`/stories/${story.id}`} prefetch={false}>{story.ai_profile.startup.company}</Link>
+              <span className="muted">
+                {formatUsd(story.ai_profile.startup.funding.amount_usd)} · {fundingRoundLabels[story.ai_profile.startup.funding.round]} · {story.ai_profile.startup.problem_solved}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="panel-note">Ask Claude to find recently funded startups and save them with save_startup.</p>}
+    </section>
+  );
+}
+
+async function OverviewInsight({ data }: { data: ReturnType<typeof listStories> }) {
+  const [story] = (await data).stories;
+  const cognition = story?.ai_profile?.kind === "cognition" ? story.ai_profile.cognition : undefined;
+  return (
+    <section className="panel mind-panel">
+      <div className="panel-heading"><h2><Lightbulb size={17} /> Latest takeaway on reading people</h2><Link href="/?view=cognition">All insights</Link></div>
+      {story && cognition ? (
+        <div className="insight-highlight">
+          <div className="feed-meta">
+            <span className="domain-tag mind-tag">{cognitionDomainLabels[cognition.domain]}</span>
+            <EvidenceBadge strength={cognition.study.evidence_strength} />
+          </div>
+          <p className="takeaway">{cognition.practical_takeaway}</p>
+          <p className="muted">From: <Link href={`/stories/${story.id}`} prefetch={false}>{story.title}</Link></p>
+        </div>
+      ) : <p className="panel-note">Run research, then ask Claude to turn new papers into insights with save_cognition_insight.</p>}
+    </section>
   );
 }
 
@@ -92,5 +142,5 @@ async function OverviewAnalytics({ data, snapshot, days }: {
   days: number;
 }) {
   const [analytics, workspace] = await Promise.all([data, snapshot]);
-  return <WorkspaceAnalyticsPanel analytics={analytics} skills={workspace?.skills ?? []} days={days} />;
+  return <WorkspaceAnalyticsPanel analytics={analytics} sectors={workspace.sectors} days={days} />;
 }

@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { launchWatchlist } from "./launch-sources";
 
-export const domains = ["ai-ml", "computing", "geopolitics", "startups", "psychology", "neuroscience"] as const;
-export const aiKinds = ["trend", "technology", "job", "paper"] as const;
+export const domains = ["ai-ml", "startups", "psychology", "neuroscience", "cognition"] as const;
+/** Domains whose stories belong to the Human Cognition side of the workspace. */
+export const mindDomains = ["psychology", "neuroscience", "cognition"] as const satisfies readonly (typeof domains)[number][];
+export const aiKinds = ["trend", "technology", "startup", "cognition", "paper"] as const;
 export const aiKind = z.enum(aiKinds);
 export const storyCategory = z.union([aiKind, z.literal("development")]);
 
@@ -23,24 +24,87 @@ const profileFields = {
   why_it_matters: note.optional(),
   watch_next: note.optional(),
 };
-export const launchType = z.enum(["saas", "tool", "agent", "physical_product", "platform", "other"]);
-export type LaunchType = z.output<typeof launchType>;
-export const launchTypeLabels: Record<LaunchType, string> = {
-  saas: "SaaS", tool: "Tool", agent: "Agent", physical_product: "Physical product", platform: "OS / Platform", other: "Other",
-};
-const launchStage = z.enum(["announced", "waitlist", "beta", "preorder", "available"]);
-export const launchStageLabels: Record<z.output<typeof launchStage>, string> = {
-  announced: "Announced", waitlist: "Waitlist", beta: "Beta", preorder: "Preorder", available: "Available",
-};
-const productLaunch = z.strictObject({
-  type: launchType,
-  company: label,
-  product_url: httpsUrl,
-  stage: launchStage,
-  release_on: z.iso.date().optional(),
-  incubator_id: z.enum(launchWatchlist.programs.map(({ id }) => id)).optional(),
-});
 const technologyFields = { ...profileFields, docs_url: httpsUrl.optional() };
+
+export const fundingRound = z.enum([
+  "pre_seed", "seed", "series_a", "series_b", "series_c", "series_d", "series_e_plus", "growth", "debt", "grant", "other",
+]);
+export type FundingRound = z.output<typeof fundingRound>;
+export const fundingRoundLabels: Record<FundingRound, string> = {
+  pre_seed: "Pre-seed", seed: "Seed", series_a: "Series A", series_b: "Series B", series_c: "Series C",
+  series_d: "Series D", series_e_plus: "Series E+", growth: "Growth", debt: "Debt", grant: "Grant", other: "Other",
+};
+const usd = z.number().positive().max(1e13);
+export const startupProfile = z.strictObject({
+  company: label,
+  website: httpsUrl.optional(),
+  sector: label,
+  idea: note,
+  product: note,
+  problem_solved: note,
+  funding: z.strictObject({
+    round: fundingRound,
+    amount_usd: usd.optional(),
+    announced_on: z.iso.date().optional(),
+    lead_investors: z.array(label).max(10).optional(),
+    total_raised_usd: usd.optional(),
+    valuation_usd: usd.optional(),
+  }),
+  founders: z.array(label).max(8).optional(),
+  hq: label.optional(),
+  founded: z.number().int().min(1900).max(2100).optional(),
+});
+export type StartupProfile = z.output<typeof startupProfile>;
+
+export const cognitionDomain = z.enum([
+  "emotion", "nonverbal", "social_cognition", "decision_making", "memory_attention",
+  "personality", "deception_trust", "stress_wellbeing", "brain_mechanisms",
+]);
+export type CognitionDomain = z.output<typeof cognitionDomain>;
+export const cognitionDomainLabels: Record<CognitionDomain, string> = {
+  emotion: "Emotion & affect",
+  nonverbal: "Nonverbal cues",
+  social_cognition: "Social cognition & empathy",
+  decision_making: "Decision-making & bias",
+  memory_attention: "Memory & attention",
+  personality: "Personality",
+  deception_trust: "Deception & trust",
+  stress_wellbeing: "Stress & wellbeing",
+  brain_mechanisms: "Brain mechanisms",
+};
+export const evidenceStrength = z.enum(["weak", "moderate", "strong"]);
+export type EvidenceStrength = z.output<typeof evidenceStrength>;
+export const studyDesign = z.enum([
+  "meta_analysis", "systematic_review", "rct", "experiment", "longitudinal", "cross_sectional",
+  "neuroimaging", "case_study", "review", "other",
+]);
+export const studyDesignLabels: Record<z.output<typeof studyDesign>, string> = {
+  meta_analysis: "Meta-analysis", systematic_review: "Systematic review", rct: "Randomised controlled trial",
+  experiment: "Experiment", longitudinal: "Longitudinal study", cross_sectional: "Cross-sectional study",
+  neuroimaging: "Neuroimaging study", case_study: "Case study", review: "Narrative review", other: "Other",
+};
+export const replicationStatus = z.enum(["replicated", "mixed", "not_yet_replicated", "failed_replication", "unknown"]);
+export const replicationLabels: Record<z.output<typeof replicationStatus>, string> = {
+  replicated: "Replicated", mixed: "Mixed replications", not_yet_replicated: "Not yet replicated",
+  failed_replication: "Failed replication", unknown: "Replication unknown",
+};
+export const cognitionProfile = z.strictObject({
+  finding: note,
+  domain: cognitionDomain,
+  practical_takeaway: note,
+  observable_cues: z.array(z.string().trim().min(1).max(200)).max(8).optional(),
+  caveats: note,
+  study: z.strictObject({
+    design: studyDesign,
+    sample_size: z.number().int().positive().max(100_000_000).optional(),
+    population: label.optional(),
+    peer_reviewed: z.boolean(),
+    journal: label.optional(),
+    evidence_strength: evidenceStrength,
+    replication: replicationStatus.default("unknown"),
+  }),
+});
+export type CognitionProfile = z.output<typeof cognitionProfile>;
 const submittedPaper = z.strictObject({
   doi: z.string().trim().max(512).regex(/^10\.\d{4,9}\/[^\s\u0000-\u001f]+$/i).optional(),
   authors: z.array(z.string().trim().min(1).max(150)).max(60).optional(),
@@ -50,20 +114,9 @@ const submittedPaper = z.strictObject({
 });
 export const aiProfile = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("trend"), ...profileFields }),
-  z.strictObject({ kind: z.literal("technology"), ...technologyFields, launch: productLaunch.optional() }),
-  z.strictObject({
-    kind: z.literal("job"), ...profileFields,
-    job: z.strictObject({
-      company: label,
-      location: label.optional(),
-      experience: label.optional(),
-      skills: keywords,
-      requirements: z.array(note).min(1).max(10),
-      apply_url: httpsUrl,
-      checked_on: z.iso.date().optional(),
-      status: z.enum(["listed", "closed", "unknown"]).default("unknown"),
-    }),
-  }),
+  z.strictObject({ kind: z.literal("technology"), ...technologyFields }),
+  z.strictObject({ kind: z.literal("startup"), ...profileFields, startup: startupProfile }),
+  z.strictObject({ kind: z.literal("cognition"), ...profileFields, cognition: cognitionProfile }),
   z.strictObject({
     kind: z.literal("paper"), ...profileFields,
     technology_method: z.boolean().optional(),
@@ -95,11 +148,19 @@ export const storyUpsertInput = storyInput.extend({
   idempotency_key: z.string().trim().min(8).max(128).regex(/^[a-zA-Z0-9._:-]+$/),
 });
 export const categorizedStoryUpsertInput = storyUpsertInput.extend({ ai_profile: aiProfile });
-export const productLaunchInput = storyUpsertInput.omit({ ai_profile: true }).extend({
-  ...technologyFields,
-  launch: productLaunch,
-}).refine(({ canonical_url, source_records }) => source_records.some(({ source_url }) => canonicalUrl(source_url) === canonicalUrl(canonical_url)), {
-  path: ["source_records"], message: "Cite the canonical launch announcement among the source records.",
+const citesCanonical = ({ canonical_url, source_records }: { canonical_url: string; source_records: { source_url: string }[] }) =>
+  source_records.some(({ source_url }) => canonicalUrl(source_url) === canonicalUrl(canonical_url));
+export const startupInput = storyUpsertInput.omit({ ai_profile: true }).extend({
+  ...profileFields,
+  startup: startupProfile,
+}).refine(citesCanonical, {
+  path: ["source_records"], message: "Cite the canonical funding announcement among the source records.",
+});
+export const cognitionInput = storyUpsertInput.omit({ ai_profile: true }).extend({
+  ...profileFields,
+  cognition: cognitionProfile,
+}).refine(citesCanonical, {
+  path: ["source_records"], message: "Cite the canonical study or paper among the source records.",
 });
 
 export const storyReference = z.strictObject({ story_id: z.uuid() });

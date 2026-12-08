@@ -6,10 +6,9 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { GET as claudeMetadata, OPTIONS as claudeMetadataOptions } from "../src/app/.well-known/oauth-protected-resource/api/mcp/claude/route";
 import { OPTIONS as mcpMetadataOptions } from "../src/app/.well-known/oauth-protected-resource/api/mcp/route";
 import { OPTIONS as rootMetadataOptions } from "../src/app/.well-known/oauth-protected-resource/route";
-import { launchWatchlist } from "../src/lib/launch-sources";
 import { bearerChallenge, deleteScope, mcpConfig, readScope, verifyMcpToken, writeScope } from "../src/lib/mcp/auth";
 import { handleClaudeMcp, handleMcp } from "../src/lib/mcp/handler";
-import { marketGuide } from "../src/lib/market-guide";
+import { cognitionDigest } from "../src/lib/cognition";
 import { patternReport } from "../src/lib/pattern-schema";
 import { briefingResult } from "../src/lib/research-schema";
 import { upsertResult } from "../src/lib/story-schema";
@@ -60,7 +59,7 @@ test("Claude connector challenges over HTTP and checks token audience and tool s
     if (url.href === jwks) return Response.json({ keys: [{ ...await exportJWK(publicKey), kid: "fixture-key" }] });
     requests.push(url.pathname);
     if (url.pathname.endsWith("/consume_mcp_quota")) return Response.json(true);
-    if (url.pathname.endsWith("/get_ai_patterns")) return Response.json(snapshot);
+    if (url.pathname.endsWith("/get_patterns")) return Response.json(snapshot);
     if (url.pathname.endsWith("/audit_logs")) return new Response(null, { status: 201 });
     throw new Error(`Unexpected test path ${url.pathname}`);
   });
@@ -108,21 +107,23 @@ test("Claude connector challenges over HTTP and checks token audience and tool s
   const writeDenied = await call("upsert_story", readToken);
   assert.equal(writeDenied.status, 403);
   assert.match(writeDenied.headers.get("WWW-Authenticate") ?? "", /scope="intelligence:write"/);
-  const launchDenied = await call("save_product_launch", readToken);
-  assert.equal(launchDenied.status, 403);
-  assert.match(launchDenied.headers.get("WWW-Authenticate") ?? "", /scope="intelligence:write"/);
+  const startupDenied = await call("save_startup", readToken);
+  assert.equal(startupDenied.status, 403);
+  assert.match(startupDenied.headers.get("WWW-Authenticate") ?? "", /scope="intelligence:write"/);
+  const ingestionDenied = await call("run_neuro_ingestion", readToken);
+  assert.equal(ingestionDenied.status, 403);
   const deleteDenied = await call("delete_workspace_record", readToken);
   assert.equal(deleteDenied.status, 403);
   assert.match(deleteDenied.headers.get("WWW-Authenticate") ?? "", /scope="intelligence:delete"/);
   assert.equal((await call("get_ai_patterns", await sign(env.MCP_SERVER_URL))).status, 401);
-  assert.deepEqual(rejectionReasons, ["insufficient_scope", "insufficient_scope", "insufficient_scope", "audience_mismatch"]);
+  assert.deepEqual(rejectionReasons, ["insufficient_scope", "insufficient_scope", "insufficient_scope", "insufficient_scope", "audience_mismatch"]);
   assert.deepEqual(requests, []);
   const succeeded = await call("get_ai_patterns", readToken, origin);
   assert.equal(succeeded.status, 200);
   assert.equal(succeeded.headers.get("Access-Control-Allow-Origin"), origin);
   const parsed = patternReport.parse((await succeeded.json()).result.structuredContent);
   assert.deepEqual(parsed.summary, ["Coverage of AI agents rose from 1 to 2 saved updates."]);
-  assert.deepEqual(requests, ["/rest/v1/rpc/consume_mcp_quota", "/rest/v1/rpc/get_ai_patterns", "/rest/v1/audit_logs"]);
+  assert.deepEqual(requests, ["/rest/v1/rpc/consume_mcp_quota", "/rest/v1/rpc/get_patterns", "/rest/v1/audit_logs"]);
 });
 
 test("Descope OAuth validates resource audience, issuer, expiration and the subject allowlist", async () => {
@@ -183,8 +184,10 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
     }
   });
   const requests: string[] = [];
+  const storyQueries: URLSearchParams[] = [];
+  const startedSources: string[] = [];
   const storyId = "456aa6ef-188a-40cd-859e-4fe68274b22b";
-  const time = "2026-01-01T00:00:00+00:00";
+  const time = new Date().toISOString().replace("Z", "+00:00");
   const domain = { code: "ai-ml", name: "AI & Machine Learning" };
   const story = {
     id: storyId, canonical_url: "https://example.test/story", title: "SDK test", summary: "A test",
@@ -197,7 +200,6 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
     }],
     research_papers: null,
   };
-  const research = { ...marketGuide, id: storyId, created_at: time, updated_at: time };
   const searchHit = {
     story_id: storyId, title: story.title, summary: story.summary, canonical_url: story.canonical_url,
     published_at: null, first_seen_at: time, primary_domain: domain.code, source_count: 1,
@@ -207,26 +209,42 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
     id: storyId, started_at: time, completed_at: time, execution_status: "completed",
     records_collected: 1, records_created: 1, records_rejected: 0, errors: [], source: { name: "Crossref" },
   };
-  let submittedProfile: Record<string, unknown> | undefined;
-  let savedLaunchFilter: string | null = null;
+  const pubmedArticle = `<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID Version="1">40000001</PMID><Article>
+    <Journal><Title>Emotion</Title></Journal><ArticleTitle>Faces in conversation</ArticleTitle>
+    <ELocationID EIdType="doi" ValidYN="Y">10.1037/emo0001234</ELocationID>
+    <Abstract><AbstractText>Listeners judged feelings from faces with modest accuracy in everyday talk.</AbstractText></Abstract>
+    <PublicationTypeList><PublicationType>Journal Article</PublicationType></PublicationTypeList>
+  </Article></MedlineCitation></PubmedArticle></PubmedArticleSet>`;
+  let savedProfile: Record<string, unknown> | undefined;
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
     const path = url.pathname;
     const body = async () => input instanceof Request ? await input.json() : JSON.parse(String(init?.body));
-    requests.push(path);
+    requests.push(url.hostname === "db.example.test" ? path : `${url.hostname}${path}`);
+    if (url.hostname === "api.crossref.org") {
+      assert.match(url.searchParams.get("filter") ?? "", /issn:2397-3374,.*issn:0028-3932/);
+      return Response.json({ message: { items: [
+        { DOI: "10.1234/example", title: ["Indexed paper"], type: "journal-article", ISSN: ["0028-3932"] },
+      ] } });
+    }
+    if (url.hostname === "eutils.ncbi.nlm.nih.gov" && path.endsWith("/esearch.fcgi")) {
+      assert.match(url.searchParams.get("term") ?? "", /"social cognition"\[ti\]/);
+      return Response.json({ esearchresult: { count: "1", idlist: ["40000001"] } });
+    }
+    if (url.hostname === "eutils.ncbi.nlm.nih.gov" && path.endsWith("/efetch.fcgi")) return new Response(pubmedArticle);
     if (path.endsWith("/consume_mcp_quota")) return Response.json(true);
     if (path.endsWith("/upsert_intelligence_story") || path.endsWith("/upsert_ai_story")) {
       const { p_story } = await body();
-      if (p_story.ai_profile?.kind === "paper" || p_story.ai_profile?.launch) submittedProfile = p_story.ai_profile;
+      if (p_story.ai_profile) savedProfile = p_story.ai_profile;
       return Response.json({ story_id: storyId, operation: "inserted", status: "stored", replayed: false });
     }
     if (path.endsWith("/stories")) {
-      savedLaunchFilter = url.searchParams.get("ai_profile->launch->>type");
-      return Response.json([{ ...story, ...(submittedProfile ? { ai_profile: submittedProfile } : {}) }]);
+      storyQueries.push(url.searchParams);
+      return Response.json([{ ...story, ...(savedProfile ? { ai_profile: savedProfile } : {}) }]);
     }
     if (path.endsWith("/search_ai_intelligence")) {
       const options = await body();
-      return Response.json(options.p_kind === "job" ? [{ ...searchHit, kind: "job" }] : []);
+      return Response.json(options.p_kind === "startup" ? [{ ...searchHit, kind: "startup" }] : []);
     }
     if (path.endsWith("/sources")) return Response.json([source]);
     if (path.endsWith("/mcp_workspace_delete")) {
@@ -239,28 +257,27 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
       return Response.json({ status: "deleted", title: story.title, dependents: { source_links: 1 } });
     }
     if (path.endsWith("/ingestion_runs")) return Response.json([run]);
-    if (path.endsWith("/get_ai_workspace_snapshot")) return Response.json({ counts: { paper: 1 }, skills: [] });
+    if (path.endsWith("/get_ai_workspace_snapshot")) return Response.json({ counts: { paper: 1 }, sectors: [], cognition_domains: [] });
     if (path.endsWith("/get_workspace_analytics")) return Response.json({ daily: [{ date: "2026-01-01", count: 1 }], domains: [{ ...domain, count: 1 }] });
-    if (path.endsWith("/get_ai_patterns")) return Response.json({
+    if (path.endsWith("/get_patterns")) return Response.json({
       current: { from: "2026-01-01", through: "2026-01-14", stories: 1 },
       previous: { from: "2025-12-18", through: "2025-12-31", stories: 0 }, patterns: [],
     });
-    if (path.endsWith("/start_crossref_ingestion")) return Response.json(storyId);
-    if (url.hostname === "api.crossref.org") return Response.json({ message: { items: [
-      { DOI: "10.1234/example", title: ["Indexed paper"], type: "journal-article" },
-    ] } });
-    if (path.endsWith("/finish_crossref_ingestion")) {
+    if (path.endsWith("/start_source_ingestion")) {
+      startedSources.push((await body()).p_source);
+      return Response.json(storyId);
+    }
+    if (path.endsWith("/finish_source_ingestion")) {
       const args = await body();
       assert.equal(args.p_id, storyId);
       assert.equal(args.p_status, "completed");
       assert.equal(args.p_created, 1);
       return Response.json(null);
     }
-    if (path.endsWith("/save_market_research")) return Response.json({ research_id: storyId, slug: marketGuide.slug, changed: true });
+    if (path.endsWith("/prune_idempotency_keys")) return Response.json(0);
     if (path.endsWith("/save_story_connection")) return Response.json({ earlier_story_id: storyId, later_story_id: story.story_sources[0].id, changed: true });
-    if (path.endsWith("/market_research")) return Response.json([research]);
     if (path.endsWith("/audit_logs")) return new Response(null, { status: 201 });
-    throw new Error(`Unexpected test database request ${path}`);
+    throw new Error(`Unexpected test request ${url.href}`);
   });
 
   async function connect(token?: string) {
@@ -276,14 +293,15 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
 
   const anonymous = await connect();
   const tools = (await anonymous.listTools()).tools;
-  assert.deepEqual(tools.map(({ name }) => name).sort(), [
-    "delete_workspace_record", "get_ai_patterns", "get_content_map", "get_daily_briefing", "get_launch_watchlist", "get_market_research", "get_story", "get_system_status",
-    "get_workspace_overview", "list_ingestion_runs", "list_market_research", "list_product_launches", "list_workspace_sources",
-    "preview_workspace_delete", "run_crossref_ingestion", "save_ai_update", "save_market_research", "save_product_launch", "save_story_connection", "search_intelligence", "upsert_story",
-  ]);
+  const writeTools = ["run_crossref_ingestion", "run_neuro_ingestion", "save_ai_update", "save_cognition_insight", "save_startup", "save_story_connection", "upsert_story"];
+  const deleteTools = ["delete_workspace_record", "preview_workspace_delete"];
+  const readTools = [
+    "get_ai_patterns", "get_cognition_digest", "get_content_map", "get_daily_briefing", "get_story", "get_system_status",
+    "get_workspace_overview", "list_cognition_insights", "list_ingestion_runs", "list_startups", "list_workspace_sources", "search_intelligence",
+  ];
+  assert.deepEqual(tools.map(({ name }) => name).sort(), [...readTools, ...writeTools, ...deleteTools].sort());
   for (const tool of tools) {
-    const scope = ["preview_workspace_delete", "delete_workspace_record"].includes(tool.name) ? deleteScope
-      : ["run_crossref_ingestion", "save_ai_update", "save_market_research", "save_product_launch", "save_story_connection", "upsert_story"].includes(tool.name) ? writeScope : readScope;
+    const scope = deleteTools.includes(tool.name) ? deleteScope : writeTools.includes(tool.name) ? writeScope : readScope;
     assert.deepEqual(tool._meta?.securitySchemes, [{ type: "oauth2", scopes: [scope] }]);
   }
   const unauthorized = await anonymous.callTool({ name: "get_story", arguments: { story_id: storyId } });
@@ -291,7 +309,7 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
   assert.deepEqual(unauthorized._meta?.["mcp/www_authenticate"], [
     'Bearer error="insufficient_scope", error_description="Sign in and grant the requested permission."',
   ]);
-  assert.equal((await anonymous.callTool({ name: "save_market_research", arguments: marketGuide })).isError, true);
+  assert.equal((await anonymous.callTool({ name: "run_neuro_ingestion", arguments: {} })).isError, true);
   assert.deepEqual(requests, []);
   const invalidOrigin = await handleMcp(new Request(endpoint, { method: "POST", headers: { Origin: "https://evil.example" } }));
   assert.equal(invalidOrigin.status, 403);
@@ -305,125 +323,125 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
     headers: { Accept: "application/json, text/event-stream", "Content-Type": "application/json" },
   }));
   assert.equal(largeBody.status, 413);
+
   const authorized = await connect(secret);
+  const cite = (url: string, title = story.title) => [{ source_name: "Example", source_url: url, source_title: title }];
   const upsert = await authorized.callTool({
     name: "upsert_story",
     arguments: {
       canonical_url: "https://example.test/story", title: "SDK test", summary: "A test",
-      domains: ["ai-ml"], idempotency_key: "mcp-test-key",
-      source_records: [{ source_name: "Example", source_url: "https://example.test/story", source_title: "Test" }],
+      domains: ["ai-ml"], idempotency_key: "mcp-test-key", source_records: cite("https://example.test/story", "Test"),
     },
   });
   assert.deepEqual(upsert.structuredContent, { story_id: storyId, operation: "inserted", status: "stored", replayed: false });
-  const read = await authorized.callTool({ name: "get_story", arguments: { story_id: storyId } });
-  assert.deepEqual(read.structuredContent, { story });
-  const unlabeled = await authorized.callTool({
-    name: "save_ai_update", arguments: {
-      canonical_url: story.canonical_url, title: story.title, summary: story.summary,
-      domains: ["ai-ml"], idempotency_key: "mcp-unlabeled-test",
-      source_records: [{ source_name: "Example", source_url: story.canonical_url, source_title: story.title }],
-    },
-  });
-  assert.equal(unlabeled.isError, true);
-  const classified = await authorized.callTool({
-    name: "save_ai_update",
-    arguments: {
-      canonical_url: "https://example.test/careers/engineer", title: "SDK test job", summary: "A job test",
-      domains: ["ai-ml"], idempotency_key: "mcp-ai-job-test",
-      source_records: [{ source_name: "Example", source_url: "https://example.test/careers/engineer", source_title: "Test job" }],
-      ai_profile: {
-        kind: "job",
-        job: { company: "Example", requirements: ["Build model evaluation tools"], skills: ["Python"], apply_url: "https://example.test/careers/engineer" },
-      },
-    },
-  });
-  assert.equal(upsertResult.parse(classified.structuredContent).story_id, storyId);
-  const search = await authorized.callTool({ name: "search_intelligence", arguments: { query: "Python", kind: "job" } });
-  assert.deepEqual(search.structuredContent, { results: [{ ...searchHit, kind: "job" }] });
-  const response = await authorized.callTool({ name: "get_daily_briefing", arguments: { days: 1 } });
-  const briefing = briefingResult.parse(response.structuredContent);
+  assert.deepEqual((await authorized.callTool({ name: "get_story", arguments: { story_id: storyId } })).structuredContent, { story });
+  const base = { canonical_url: story.canonical_url, title: story.title, summary: story.summary, source_records: cite(story.canonical_url) };
+  assert.equal((await authorized.callTool({ name: "save_ai_update", arguments: { ...base, domains: ["ai-ml"], idempotency_key: "mcp-unlabeled" } })).isError, true);
+  const before = requests.length;
+  const retiredJob = await authorized.callTool({ name: "save_ai_update", arguments: {
+    ...base, domains: ["ai-ml"], idempotency_key: "mcp-retired-job",
+    ai_profile: { kind: "job", job: { company: "Example", requirements: ["Build"], skills: ["Python"], apply_url: story.canonical_url } },
+  } });
+  assert.equal(retiredJob.isError, true);
+  assert.deepEqual(requests.slice(before), []);
+
+  // Funded startups
+  const startup = {
+    company: "Example Robotics", sector: "Robotics", idea: "General-purpose warehouse arms",
+    product: "A picking robot leased per month", problem_solved: "Warehouses cannot hire enough pickers",
+    funding: { round: "series_b", amount_usd: 120_000_000, lead_investors: ["Example Capital"] },
+  };
+  const startupArgs = { ...base, title: "Example Robotics raises $120M", domains: ["startups", "ai-ml"], idempotency_key: "mcp-startup", startup };
+  const uncited = await authorized.callTool({ name: "save_startup", arguments: { ...startupArgs, source_records: cite("https://example.test/robot") } });
+  assert.equal(uncited.isError, true);
+  const savedStartup = await authorized.callTool({ name: "save_startup", arguments: startupArgs });
+  assert.equal(upsertResult.parse(savedStartup.structuredContent).story_id, storyId);
+  assert.deepEqual(savedProfile, { kind: "startup", startup });
+  const listed = await authorized.callTool({ name: "list_startups", arguments: { round: "series_b", min_funding_usd: 1_000_000 } });
+  assert.deepEqual(listed.structuredContent, { stories: [{ ...story, ai_profile: { kind: "startup", startup } }] });
+  const startupQuery = storyQueries.at(-1)!;
+  assert.equal(startupQuery.get("intelligence_kind"), "eq.startup");
+  assert.equal(startupQuery.get("ai_profile->startup->funding->>round"), "eq.series_b");
+  assert.equal(startupQuery.get("funding_usd"), "gte.1000000");
+  assert.match(startupQuery.get("order") ?? "", /^funding_usd\.desc\.nullslast,intelligence_date\.desc/);
+  const search = await authorized.callTool({ name: "search_intelligence", arguments: { query: "warehouse", kind: "startup" } });
+  assert.deepEqual(search.structuredContent, { results: [{ ...searchHit, kind: "startup" }] });
+  const briefing = briefingResult.parse((await authorized.callTool({ name: "get_daily_briefing", arguments: { days: 1 } })).structuredContent);
   assert.equal(briefing.since, briefing.through);
-  assert.deepEqual(briefing.jobs, [{ ...searchHit, kind: "job" }]);
-  assert.deepEqual(briefing.papers, []);
-  const saved = await authorized.callTool({ name: "save_market_research", arguments: marketGuide });
+  assert.deepEqual(briefing.startups, [{ ...searchHit, kind: "startup" }]);
+  assert.deepEqual(briefing.cognition, []);
+
+  // Human cognition
+  const cognition = {
+    finding: "People look away more while recalling difficult answers.", domain: "nonverbal",
+    practical_takeaway: "Treat brief gaze aversion during a hard question as thinking, not evasion.",
+    observable_cues: ["Looking away while answering"], caveats: "One lab sample of university students.",
+    study: { design: "experiment", sample_size: 120, peer_reviewed: true, evidence_strength: "moderate", replication: "unknown" },
+  };
+  const savedInsight = await authorized.callTool({ name: "save_cognition_insight", arguments: {
+    ...base, domains: ["cognition", "psychology"], idempotency_key: "mcp-insight", cognition,
+  } });
+  assert.equal(upsertResult.parse(savedInsight.structuredContent).story_id, storyId);
+  assert.deepEqual(savedProfile, { kind: "cognition", cognition });
+  await authorized.callTool({ name: "list_cognition_insights", arguments: { pending: true } });
+  const pendingQuery = storyQueries.at(-1)!;
+  assert.equal(pendingQuery.get("intelligence_kind"), "eq.paper");
+  assert.equal(pendingQuery.get("domain.code"), "in.(psychology,neuroscience,cognition)");
+  assert.match(pendingQuery.get("select") ?? "", /domains!primary_domain_id!inner/);
+  await authorized.callTool({ name: "list_cognition_insights", arguments: { domain: "nonverbal", strength: "moderate" } });
+  assert.equal(storyQueries.at(-1)!.get("ai_profile->cognition->>domain"), "eq.nonverbal");
+  assert.equal(storyQueries.at(-1)!.get("ai_profile->cognition->study->>evidence_strength"), "eq.moderate");
+  const digest = cognitionDigest.parse((await authorized.callTool({ name: "get_cognition_digest", arguments: {} })).structuredContent);
+  assert.deepEqual(digest.domains.map(({ domain: code, insights }) => [code, insights[0].practical_takeaway]), [["nonverbal", cognition.practical_takeaway]]);
+
   const connection = await authorized.callTool({ name: "save_story_connection", arguments: {
     earlier_story_id: storyId, later_story_id: story.story_sources[0].id,
     evidence_url: "https://example.test/evidence", reason: "Fixture release notes attribute the change to the earlier event.",
   } });
   assert.deepEqual(connection.structuredContent, { earlier_story_id: storyId, later_story_id: story.story_sources[0].id, changed: true });
-  assert.deepEqual(saved.structuredContent, { research_id: storyId, slug: marketGuide.slug, changed: true });
-  const note = await authorized.callTool({ name: "get_market_research", arguments: { slug: marketGuide.slug } });
-  assert.deepEqual(note.structuredContent, { entry: research });
-  assert.deepEqual(requests, [
-    "/rest/v1/rpc/consume_mcp_quota", "/rest/v1/rpc/upsert_intelligence_story",
-    "/rest/v1/rpc/consume_mcp_quota", "/rest/v1/stories", "/rest/v1/audit_logs",
-    "/rest/v1/rpc/consume_mcp_quota", "/rest/v1/rpc/upsert_ai_story",
-    "/rest/v1/rpc/consume_mcp_quota", "/rest/v1/rpc/search_ai_intelligence", "/rest/v1/audit_logs",
-    "/rest/v1/rpc/consume_mcp_quota",
-    ...Array.from({ length: 4 }, () => "/rest/v1/rpc/search_ai_intelligence"), "/rest/v1/audit_logs",
-    "/rest/v1/rpc/consume_mcp_quota", "/rest/v1/rpc/save_market_research",
-    "/rest/v1/rpc/consume_mcp_quota", "/rest/v1/rpc/save_story_connection",
-    "/rest/v1/rpc/consume_mcp_quota", "/rest/v1/market_research", "/rest/v1/audit_logs",
-  ]);
 
-  const mapCall = await authorized.callTool({ name: "get_content_map", arguments: {} });
-  const map = workspaceContentMapResult.parse(mapCall.structuredContent);
+  const map = workspaceContentMapResult.parse((await authorized.callTool({ name: "get_content_map", arguments: {} })).structuredContent);
   assert.equal(map.pages.length, 12);
-  assert.ok(map.pages.find(({ id }) => id === "papers")?.sections.includes("DOI"));
+  assert.ok(map.pages.find(({ id }) => id === "startups")?.sections.includes("Problem solved"));
+  assert.ok(map.pages.find(({ id }) => id === "cognition")?.write_tools.includes("save_cognition_insight"));
   for (const page of map.pages) {
-    for (const name of page.read_tools) assert.equal(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint, true);
-    for (const name of page.write_tools) assert.equal(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint, false);
+    for (const name of page.read_tools) assert.equal(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint, true, name);
+    for (const name of page.write_tools) assert.equal(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint, false, name);
   }
+
   const paper = { kind: "paper", technology_method: true, reading_focus: "Start with the evaluation", paper: {
     doi: "10.1234/fixture", authors: ["Test Author"], venue: "Test venue", peer_review_status: "preprint",
   } };
-  const writtenPaper = await authorized.callTool({
-    name: "upsert_story",
-    arguments: {
-      canonical_url: story.canonical_url, title: story.title, summary: story.summary, domains: ["ai-ml"],
-      idempotency_key: "mcp-paper-coverage",
-      source_records: [{ source_name: "Example", source_url: story.canonical_url, source_title: story.title }],
-      ai_profile: paper,
-    },
-  });
+  const writtenPaper = await authorized.callTool({ name: "upsert_story", arguments: {
+    ...base, domains: ["ai-ml"], idempotency_key: "mcp-paper-coverage", ai_profile: paper,
+  } });
   assert.equal(upsertResult.parse(writtenPaper.structuredContent).story_id, storyId);
-  const fetchedPaper = await authorized.callTool({ name: "get_story", arguments: { story_id: storyId } });
-  assert.deepEqual(fetchedPaper.structuredContent, { story: { ...story, ai_profile: paper } });
+  assert.deepEqual((await authorized.callTool({ name: "get_story", arguments: { story_id: storyId } })).structuredContent, { story: { ...story, ai_profile: paper } });
   const overview = workspaceOverviewResult.parse((await authorized.callTool({ name: "get_workspace_overview", arguments: {} })).structuredContent);
   assert.equal(overview.latest_updates[0].kind, "paper");
   assert.equal(overview.reading_priorities[0].reason, paper.reading_focus);
-  assert.equal(overview.activity?.daily[0].count, 1);
-  const watchlist = (await authorized.callTool({ name: "get_launch_watchlist", arguments: {} })).structuredContent;
-  assert.deepEqual(watchlist, launchWatchlist);
-  assert.equal(new Set(launchWatchlist.programs.map(({ id }) => id)).size, 10);
-  const launch = {
-    type: "physical_product", stage: "preorder", company: "Example Devices", product_url: "https://example.test/device",
-    incubator_id: "t-hub", release_on: "2026-01-03",
-  };
-  const launchInput = {
-    canonical_url: story.canonical_url, title: story.title, summary: story.summary, domains: ["startups"],
-    idempotency_key: "mcp-launch-coverage", launch,
-  };
-  const priorRequests = requests.length;
-  const uncited = await authorized.callTool({ name: "save_product_launch", arguments: { ...launchInput,
-    source_records: [{ source_name: "Example", source_url: launch.product_url, source_title: "Product home" }],
-  } });
-  assert.equal(uncited.isError, true);
-  assert.equal(requests.length, priorRequests);
-  const writtenLaunch = await authorized.callTool({ name: "save_product_launch", arguments: { ...launchInput,
-    source_records: [{ source_name: "Example", source_url: story.canonical_url, source_title: "Launch announcement" }],
-  } });
-  assert.equal(upsertResult.parse(writtenLaunch.structuredContent).story_id, storyId);
-  const listedLaunches = await authorized.callTool({ name: "list_product_launches", arguments: { type: "physical_product" } });
-  assert.deepEqual(listedLaunches.structuredContent, { stories: [{ ...story, ai_profile: { kind: "technology", launch } }] });
-  assert.equal(savedLaunchFilter, "eq.physical_product");
+  assert.equal(overview.activity.daily[0].count, 1);
+  assert.equal(overview.top_funded.length, 1);
+  const status = await authorized.callTool({ name: "get_system_status", arguments: {} });
+  assert.equal(status.isError, undefined);
+  assert.equal(Object.hasOwn(status.structuredContent ?? {}, "mcp"), false);
+
   assert.deepEqual((await authorized.callTool({ name: "list_workspace_sources", arguments: {} })).structuredContent, { sources: [source] });
-  const ingestion = await authorized.callTool({ name: "run_crossref_ingestion", arguments: {} });
-  assert.deepEqual(ingestion.structuredContent, { status: "completed", id: storyId, created: 1 });
+  const crossrefRun = await authorized.callTool({ name: "run_crossref_ingestion", arguments: {} });
+  assert.deepEqual(crossrefRun.structuredContent, { runs: [{ status: "completed", source: "Crossref", created: 1, id: storyId }] });
+  const neuroRun = await authorized.callTool({ name: "run_neuro_ingestion", arguments: {} });
+  assert.deepEqual(neuroRun.structuredContent, { runs: [
+    { status: "completed", source: "PubMed", created: 1, id: storyId },
+    { status: "completed", source: "Crossref", created: 1, id: storyId },
+  ] });
+  assert.deepEqual(startedSources, ["Crossref", "PubMed", "Crossref"]);
+  assert.ok(requests.some((path: string) => path === "eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"));
+  assert.equal(requests.filter((path) => path === "/rest/v1/rpc/prune_idempotency_keys").length, 3);
   assert.deepEqual((await authorized.callTool({ name: "list_ingestion_runs", arguments: {} })).structuredContent, { runs: [run] });
   const target = { kind: "story", id: storyId };
   const preview = await authorized.callTool({ name: "preview_workspace_delete", arguments: target });
   assert.deepEqual(preview.structuredContent, { status: "ready", title: story.title, revision: "a".repeat(64), dependents: { source_links: 1 } });
+  assert.equal((await authorized.callTool({ name: "preview_workspace_delete", arguments: { kind: "market_research", id: storyId } })).isError, true);
   const deleted = await authorized.callTool({ name: "delete_workspace_record", arguments: { ...target, revision: "a".repeat(64) } });
   assert.deepEqual(deleted.structuredContent, { status: "deleted", title: story.title, dependents: { source_links: 1 } });
 });

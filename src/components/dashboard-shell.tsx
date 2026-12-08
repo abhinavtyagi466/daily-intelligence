@@ -1,27 +1,27 @@
-import { Activity, BookOpen, BriefcaseBusiness, ChartNoAxesCombined, ClipboardList, Cpu, Database, LayoutDashboard, LogOut, Radar, TrendingUp } from "lucide-react";
+import { Activity, BookOpen, Brain, ChartNoAxesCombined, ClipboardList, Cpu, Database, HandCoins, LayoutDashboard, LogOut, Radar, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import { signOut } from "@/app/actions";
+import type { View } from "@/lib/views";
 import { MobileWorkspaceMenu, ThemeToggle } from "./dashboard-controls";
 import { Button } from "./ui/button";
+
+export type { View };
 
 export const sections = [
   { id: "overview", label: "Command Center", mobileLabel: "Home", icon: LayoutDashboard, href: "/" },
   { id: "trends", label: "AI Trends", mobileLabel: "Trends", icon: TrendingUp, href: "/?view=trends", kind: "trend" },
-  { id: "patterns", label: "Patterns", mobileLabel: "Patterns", icon: ChartNoAxesCombined, href: "/?view=patterns" },
   { id: "technologies", label: "New Technologies", icon: Cpu, href: "/?view=technologies", kind: "technology" },
-  { id: "jobs", label: "AI Jobs", icon: BriefcaseBusiness, href: "/?view=jobs", kind: "job" },
-  { id: "papers", label: "Research Papers", mobileLabel: "Papers", icon: BookOpen, href: "/?view=papers", kind: "paper" },
+  { id: "startups", label: "Funded Startups", mobileLabel: "Startups", icon: HandCoins, href: "/?view=startups", kind: "startup" },
+  { id: "cognition", label: "Human Cognition", mobileLabel: "Mind", icon: Brain, href: "/?view=cognition", kind: "cognition" },
+  { id: "papers", label: "Research Papers", icon: BookOpen, href: "/?view=papers", kind: "paper" },
+  { id: "patterns", label: "Patterns", icon: ChartNoAxesCombined, href: "/?view=patterns" },
   { id: "stories", label: "All Updates", icon: ClipboardList, href: "/?view=stories" },
-  { id: "research", label: "Saved Methodologies", icon: ChartNoAxesCombined, href: "/?view=research", archive: true },
   { id: "sources", label: "Source Explorer", icon: Database, href: "/?view=sources" },
   { id: "health", label: "System Health", icon: Activity, href: "/?view=health" },
-] as const;
+] as const satisfies readonly ({ id: View } & Record<string, unknown>)[];
 
-export type View = (typeof sections)[number]["id"];
-
-const workspaceSections = sections.filter((section) => !("archive" in section));
-const mobileTabs = workspaceSections.filter((section) => "mobileLabel" in section);
-const mobileMenuSections = workspaceSections.filter((section) => !("mobileLabel" in section));
+const mobileTabs = sections.filter((section) => "mobileLabel" in section);
+const mobileMenuSections = sections.filter((section) => !("mobileLabel" in section));
 
 function Brand({ className }: { className: string }) {
   return <Link href="/" className={`brand ${className}`}><span className="brand-mark"><Radar size={20} /></span><span>Intelligence OS</span></Link>;
@@ -33,7 +33,7 @@ export function DashboardShell({ selected, children }: { selected: View; childre
       <aside className="sidebar">
         <Brand className="sidebar-brand" />
         <nav className="nav" aria-label="Workspace">
-          {workspaceSections.map(({ id, label, href, icon: Icon }) => (
+          {sections.map(({ id, label, href, icon: Icon }) => (
             <Link key={id} href={href} aria-current={id === selected ? "page" : undefined}>
               <Icon size={17} strokeWidth={1.7} /> {label}
             </Link>

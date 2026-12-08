@@ -2,11 +2,14 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import { canonicalUrl, runView, sourceView, storyView, upsertResult, type AIKind, type LaunchType, type Story, type StoryInput } from "./story-schema";
+import {
+  canonicalUrl, runView, sourceView, storyView, upsertResult,
+  type AIKind, type CognitionDomain, type EvidenceStrength, type FundingRound, type Story, type StoryInput,
+} from "./story-schema";
 
-const storyFields = `
+const storyFields = (domainJoin = "") => `
   id,canonical_url,title,summary,original_published_at,first_seen_at,last_updated_at,status,
-  domain:domains!primary_domain_id(code,name),
+  domain:domains!primary_domain_id${domainJoin}(code,name),
   story_domains(is_primary,domain:domains(code,name)),
   story_sources(id,source_url,source_title,published_at,retrieved_at,source_role,verification_status,source:sources(name)),
   research_papers(doi,title,authors,publication_type,peer_review_status,paper_url)
@@ -42,42 +45,50 @@ export async function upsertStory(
 
 export async function getStory(client: SupabaseClient, id: string) {
   const read = (fields: string) => client.from("stories").select(fields).eq("id", id).maybeSingle();
-  let response = await read(`${storyFields},ai_profile`);
-  if (response.error?.code === "42703") response = await read(storyFields);
-  if (response.error) throw new Error("Could not read the story");
-  return response.data ? storyView.parse(response.data) : null;
+  const { data, error } = await read(`${storyFields()},ai_profile`);
+  if (error) throw new Error("Could not read the story");
+  return data ? storyView.parse(data) : null;
 }
 
-export async function listStories(client: SupabaseClient, options: {
-  query?: string; kind?: AIKind; launch?: LaunchType | "all"; page?: number; size?: number; withCount?: boolean;
-} = {}): Promise<{ stories: Story[]; count: number; setupRequired?: boolean }> {
+export type StoryListOptions = {
+  query?: string;
+  kind?: AIKind;
+  /** Restrict to stories whose primary domain is one of these codes. */
+  domainCodes?: readonly string[];
+  cognitionDomain?: CognitionDomain;
+  strength?: EvidenceStrength;
+  round?: FundingRound;
+  sector?: string;
+  minFundingUsd?: number;
+  sort?: "recent" | "funding";
+  page?: number;
+  size?: number;
+  withCount?: boolean;
+};
+
+export async function listStories(client: SupabaseClient, options: StoryListOptions = {})
+: Promise<{ stories: Story[]; count: number }> {
   const size = options.size ?? 12;
   const first = ((options.page ?? 1) - 1) * size;
-  const { launch, query } = options;
-  const kind = launch ? "technology" : options.kind;
-  function read(withProfile: boolean) {
-    let request = client.from("stories").select(
-      withProfile ? `${storyFields},ai_profile` : storyFields,
-      options.withCount === false ? undefined : { count: "exact" },
-    );
-    if (query) request = withProfile
-      ? request.textSearch("intelligence_search", query, { config: "english", type: "websearch" })
-      : request.ilike("title", `%${query.replace(/[\\%_]/g, "\\$&")}%`);
-    if (kind === "technology" && !launch && withProfile) {
-      request = request.or("intelligence_kind.eq.technology,and(intelligence_kind.eq.paper,ai_profile->>technology_method.eq.true)");
-    } else if (kind && withProfile) request = request.eq("intelligence_kind", kind);
-    if (launch === "all") request = request.not("ai_profile->launch", "is", null);
-    else if (launch) request = request.eq("ai_profile->launch->>type", launch);
-    if (kind === "job") request = request.not("ai_profile", "cs", '{"job":{"status":"closed"}}');
-    if (kind === "paper" && !withProfile) request = request.not("research_papers", "is", null);
-    return request.order(withProfile ? "intelligence_date" : "first_seen_at", { ascending: false })
-      .order("id").range(first, first + size - 1);
-  }
-  let response = await read(true);
-  if (response.error?.code === "42703") {
-    if (kind && kind !== "paper") return { stories: [], count: 0, setupRequired: true };
-    response = await read(false);
-  }
+  const { kind, query, domainCodes } = options;
+  let request = client.from("stories").select(
+    `${storyFields(domainCodes?.length ? "!inner" : "")},ai_profile`,
+    options.withCount === false ? undefined : { count: "exact" },
+  );
+  if (query) request = request.textSearch("intelligence_search", query, { config: "english", type: "websearch" });
+  // New Technologies also lists papers that introduce a concrete engineering method.
+  if (kind === "technology") {
+    request = request.or("intelligence_kind.eq.technology,and(intelligence_kind.eq.paper,ai_profile->>technology_method.eq.true)");
+  } else if (kind) request = request.eq("intelligence_kind", kind);
+  if (domainCodes?.length) request = request.in("domain.code", [...domainCodes]);
+  if (options.cognitionDomain) request = request.eq("ai_profile->cognition->>domain", options.cognitionDomain);
+  if (options.strength) request = request.eq("ai_profile->cognition->study->>evidence_strength", options.strength);
+  if (options.round) request = request.eq("ai_profile->startup->funding->>round", options.round);
+  if (options.sector) request = request.ilike("ai_profile->startup->>sector", `%${options.sector.replace(/[\\%_]/g, "\\$&")}%`);
+  if (options.minFundingUsd) request = request.gte("funding_usd", options.minFundingUsd);
+  if (options.sort === "funding") request = request.order("funding_usd", { ascending: false, nullsFirst: false });
+  const response = await request.order("intelligence_date", { ascending: false })
+    .order("id").range(first, first + size - 1);
   const { data, count, error } = response;
   if (error?.code === "PGRST103" && first > 0) {
     const fallback = await listStories(client, { ...options, page: 1, size: 1 });

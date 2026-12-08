@@ -13,9 +13,13 @@ Use `.env.local` for local development and encrypted Vercel variables for deploy
 | `DESCOPE_BASE_URL` | Optional Descope API origin, defaults to `https://api.descope.com` |
 | `MCP_OAUTH_ISSUER` | Explicit HTTPS issuer from provider discovery, configured together with the JWKS URL |
 | `MCP_OAUTH_JWKS_URL` | Explicit HTTPS signing key endpoint from provider discovery |
+| `MCP_CLAUDE_OAUTH_ISSUER`, `MCP_CLAUDE_OAUTH_JWKS_URL` | Optional issuer and JWKS pair when the Claude resource uses a separate issuer |
 | `MCP_OAUTH_ALLOWED_SUBJECTS` | Comma-separated permitted OAuth `sub` values |
 | `MCP_ALLOWED_ORIGINS` | Optional additional HTTP Origin values accepted from trusted clients |
 | `CROSSREF_CONTACT_EMAIL` | Optional contact for the Crossref polite pool |
+| `CROSSREF_ISSNS` | Optional comma-separated journal ISSNs to follow instead of the built-in psychology, neuroscience and AI list |
+| `NCBI_API_KEY` | Optional NCBI key for higher PubMed rate limits |
+| `PUBMED_QUERY` | Optional PubMed search that replaces the built-in social-cognition query |
 | `SMOKE_EMAIL`, `SMOKE_PASSWORD` | Test operator credentials for the isolated browser smoke test |
 | `SMOKE_BROWSER_CHANNEL` | Optional installed Playwright browser channel, such as `chrome` or `msedge` |
 
