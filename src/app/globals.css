@@ -397,3 +397,87 @@ h1 { font-size: clamp(1.9rem, 3.6vw, 2.6rem); font-weight: 725; letter-spacing: 
   .content { padding-inline: .85rem; }
   .metric-label { overflow-wrap: anywhere; }
 }
+
+/* Startup go-to-market block */
+.gtm-block { border-top: 1px solid var(--line, rgba(128,128,128,.25)); margin-top: .5rem; padding-top: .5rem; }
+.gtm-block h4 { margin: 0 0 .25rem; font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; }
+.gtm-block p { margin: .25rem 0 0; }
+
+/* Evidence audit (independent insight reviews) */
+.audit-summary { display: grid; gap: .3rem; margin: 0; padding: .9rem 1.1rem .9rem 2.2rem; font-size: .92rem; }
+.audit-summary + .list { border-top: 1px solid var(--line); }
+.insight-review .entry-information { margin-top: .5rem; }
+.review-outdated { color: var(--warn); }
+.review-error { color: var(--danger); font-weight: 650; }
+.review-resolve { display: grid; gap: .4rem; margin-top: .75rem; padding-top: .75rem; border-top: 1px dashed var(--line); }
+.review-resolve fieldset { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; border: 0; padding: 0; margin: 0; }
+.review-resolve legend { margin-bottom: .3rem; font-weight: 650; font-size: .9rem; }
+.review-resolve label { display: inline-flex; align-items: center; gap: .4rem; font-size: .9rem; }
+.review-resolve input[type="radio"] { accent-color: var(--mind); }
+.review-resolve textarea { width: 100%; padding: .5rem .65rem; background: var(--field); border: 1px solid var(--line); border-radius: 6px; color: var(--text); font: inherit; resize: vertical; }
+.review-resolve-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; }
+.review-resolve-actions .run-message { text-align: left; }
+
+/* Spaced review (learning mode) */
+.learning-form { display: grid; gap: .45rem; }
+.learning-form label { color: var(--muted); font-size: .88rem; }
+.learning-form textarea { width: 100%; padding: .5rem .65rem; background: var(--field); border: 1px solid var(--line); border-radius: 6px; color: var(--text); font: inherit; resize: vertical; }
+.learning-form textarea:focus-visible { outline: 2px solid var(--mind); outline-offset: 1px; }
+.learning-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
+.learning-actions .run-message { text-align: left; }
+.learning-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.learning-compare .learning-actions { grid-column: 1 / -1; }
+.learning-compare h5 { margin: 0 0 .25rem; color: var(--muted); font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.learning-answer p { white-space: pre-wrap; color: var(--text); }
+.learning-hint { font-size: .82rem; }
+.learning-status { display: flex; align-items: center; gap: .4rem; color: var(--muted); font-size: .88rem; }
+.learning-status + p { margin-top: .35rem; }
+.learning-strip p { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .75rem; padding: .75rem 1.1rem; font-size: .92rem; }
+.learning-strip svg { color: var(--mind); flex: none; }
+.learning-summary { border-top: 1px solid var(--line); }
+@media (max-width: 600px) {
+  .learning-compare { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Research focus (pinned question, evidence on both sides, answer history) */
+.focus-empty { display: flex; align-items: center; gap: .55rem; padding: .75rem 1.1rem; color: var(--muted); font-size: .92rem; }
+.focus-empty svg { color: var(--accent); flex: none; }
+.focus-panel .panel-heading svg { color: var(--accent); }
+.focus-body { display: grid; gap: .75rem; padding: 1rem 1.1rem; }
+.focus-question { font-size: 1.08rem; font-weight: 680; line-height: 1.4; overflow-wrap: anywhere; }
+.focus-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .75rem 1.25rem; margin: 0; }
+.focus-facts dt { color: var(--muted); font-size: .82rem; font-weight: 600; }
+.focus-facts dd { margin: .15rem 0 0; font-size: .92rem; overflow-wrap: anywhere; white-space: pre-line; }
+.focus-counts { display: inline-flex; flex-wrap: wrap; gap: .4rem; }
+.focus-count { border-radius: 4px; padding: .1rem .45rem; font-size: .82rem; font-weight: 650; }
+.focus-supports { color: var(--accent); background: var(--accent-soft); }
+.focus-conflicts { color: var(--mind); background: var(--mind-soft); }
+.queue-focus { color: var(--accent); }
+.focus-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+.focus-evidence-supports .panel-heading h2 { color: var(--accent); }
+.focus-evidence-conflicts .panel-heading h2 { color: var(--mind); }
+.focus-evidence .list p, .focus-history p { font-size: .88rem; overflow-wrap: anywhere; }
+.focus-history > li { display: grid; gap: .2rem; }
+.focus-form { display: grid; gap: .4rem; padding: 1rem 1.1rem; }
+.focus-form label { color: var(--muted); font-size: .9rem; font-weight: 550; margin-top: .35rem; }
+.focus-form input, .focus-form textarea { width: 100%; min-width: 0; padding: .55rem .7rem; background: var(--field); border: 1px solid var(--line); border-radius: 6px; color: var(--text); font: inherit; }
+.focus-form textarea { resize: vertical; }
+.focus-hint { color: var(--muted); font-size: .8rem; }
+.focus-form-actions, .focus-inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.focus-form-actions { margin-top: .5rem; }
+.focus-form-actions .run-message, .focus-inline-form .run-message { text-align: left; }
+.focus-replace > summary { cursor: pointer; padding: .9rem 1.1rem; font-weight: 650; }
+.focus-replace[open] > summary { border-bottom: 1px solid var(--line); }
+@media (max-width: 720px) {
+  .focus-columns { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Ingestion quality (screened runs, audience labels, correction notices) */
+.run-reasons { color: var(--muted); overflow-wrap: anywhere; }
+.last-completed > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1rem; padding: .85rem 1.1rem; font-size: .9rem; }
+.last-completed > li + li { border-top: 1px solid var(--line); }
+.last-completed + .run-summary { border-top: 1px solid var(--line); }
+.audience-tag { color: var(--mind); background: var(--mind-soft); border-radius: 4px; padding: .1rem .4rem; font-size: .78rem; font-weight: 650; }
+.notice-tag { border: 1px solid currentColor; border-radius: 4px; padding: .1rem .4rem; font-size: .78rem; font-weight: 650; }
+.notice-correction { color: var(--warn); }
+.notice-retraction { color: var(--danger); }

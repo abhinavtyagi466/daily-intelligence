@@ -3,6 +3,8 @@ import Link from "next/link";
 import { Suspense } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sections } from "./dashboard-shell";
+import { FocusPanel } from "./focus-panel";
+import { DueReviewsPanel } from "./learning-review";
 import { PatternDigest } from "./patterns";
 import { ReadingQueue } from "./reading-queue";
 import { EvidenceBadge, formatUsd, RunSummary, StoryFeed } from "./research-feed";
@@ -17,10 +19,12 @@ function PanelLoading({ label }: { label: string }) {
   return <div className="panel panel-loading" role="status">{label}</div>;
 }
 
-export function DashboardOverview({ client, days }: { client: SupabaseClient; days: number }) {
-  const { feed, snapshot, analytics, patterns, runs, funded, insight } = loadWorkspaceOverview(client, days);
+export function DashboardOverview({ client, days, role }: { client: SupabaseClient; days: number; role: "reader" | "operator" }) {
+  const { feed, reading, snapshot, analytics, patterns, runs, funded, insight } = loadWorkspaceOverview(client, days);
   return (
     <div className="panel-stack overview-panels">
+      <Suspense fallback={null}><FocusPanel client={client} role={role} /></Suspense>
+      <Suspense fallback={null}><DueReviewsPanel client={client} compact /></Suspense>
       <Suspense fallback={<PanelLoading label="Loading workspace totals…" />}>
         <OverviewMetrics data={snapshot} />
       </Suspense>
@@ -44,7 +48,7 @@ export function DashboardOverview({ client, days }: { client: SupabaseClient; da
         </section>
         <div className="panel-stack">
           <Suspense fallback={<PanelLoading label="Loading reading priorities…" />}>
-            <OverviewReading data={feed} />
+            <OverviewReading data={reading} />
           </Suspense>
           <Suspense fallback={<PanelLoading label="Loading ingestion status…" />}>
             <OverviewRuns data={runs} />
@@ -121,8 +125,9 @@ async function OverviewFeed({ data }: { data: ReturnType<typeof listStories> }) 
   return <StoryFeed stories={(await data).stories.slice(0, 6)} />;
 }
 
-async function OverviewReading({ data }: { data: ReturnType<typeof listStories> }) {
-  return <ReadingQueue stories={(await data).stories} />;
+async function OverviewReading({ data }: { data: ReturnType<typeof loadWorkspaceOverview>["reading"] }) {
+  const { priorities, question } = await data;
+  return <ReadingQueue priorities={priorities} question={question} />;
 }
 
 async function OverviewRuns({ data }: { data: ReturnType<typeof listRuns> }) {

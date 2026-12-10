@@ -1,21 +1,29 @@
-import { BookOpen, Eye, Lightbulb } from "lucide-react";
+import { BookOpen, CalendarCheck, Eye, GraduationCap, Lightbulb } from "lucide-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import {
   cognitionDomain, cognitionDomainLabels, replicationLabels, studyDesignLabels,
   type CognitionDomain, type EvidenceStrength, type Story,
 } from "@/lib/story-schema";
+import { formatReviewDay, nextReviewStep, type LearningCard } from "@/lib/learning";
+import { LearningAttemptForm, LearningRatingForm } from "./learning-attempt";
 import { EmptyFeed, EvidenceBadge, storyDate } from "./research-feed";
 
 type CognitionStory = Story & { ai_profile: Extract<NonNullable<Story["ai_profile"]>, { kind: "cognition" }> };
 const isInsight = (story: Story): story is CognitionStory => story.ai_profile?.kind === "cognition";
 
-export type CognitionFilters = { domain?: CognitionDomain; strength?: EvidenceStrength; learn: boolean; query: string };
+export type CognitionFilters = {
+  domain?: CognitionDomain; strength?: EvidenceStrength; learn: boolean; query: string;
+  /** Learning mode limited to the signed-in user's insights due for review today. */
+  due?: boolean;
+};
 
 export function cognitionHref(filters: Partial<CognitionFilters>) {
   const params = new URLSearchParams({ view: "cognition" });
   if (filters.domain) params.set("domain", filters.domain);
   if (filters.strength) params.set("strength", filters.strength);
   if (filters.learn) params.set("learn", "1");
+  if (filters.learn && filters.due) params.set("due", "1");
   if (filters.query) params.set("q", filters.query);
   return `/?${params}`;
 }
@@ -35,8 +43,37 @@ export function CognitionDomainTabs({ filters, counts }: {
   );
 }
 
-export function CognitionCards({ stories, filters }: { stories: Story[]; filters: CognitionFilters }) {
+const inDays = (days: number | null) => days === null ? "marks it learned" : days === 1 ? "brings it back tomorrow" : `brings it back in ${days} days`;
+
+/** Learning mode: the takeaway reaches the page only after the user's own answer is saved. */
+function LearningStep({ storyId, card, takeaway }: { storyId: string; card?: LearningCard; takeaway: ReactNode }) {
+  if (card?.open_review) {
+    const stage = card.stage;
+    const hint = `Recalled it ${inDays(nextReviewStep(stage, "recalled").days)}; need to see it again ${inDays(nextReviewStep(stage, "again").days)}.`;
+    return <LearningRatingForm reviewId={card.open_review.id} attempt={card.open_review.attempt} hint={hint}>{takeaway}</LearningRatingForm>;
+  }
+  if (card && !card.due) {
+    if (!card.due_on) return <><p className="learning-status"><GraduationCap size={15} aria-hidden="true" /> Learned</p>{takeaway}</>;
+    return <p className="learning-status"><CalendarCheck size={15} aria-hidden="true" /> Next review on {formatReviewDay(card.due_on)}</p>;
+  }
+  return <LearningAttemptForm storyId={storyId} due={Boolean(card)} />;
+}
+
+export function CognitionCards({ stories, filters, learning = {} }: {
+  stories: Story[]; filters: CognitionFilters;
+  /** The signed-in user's review state per story id, used in learning mode. */
+  learning?: Record<string, LearningCard>;
+}) {
   const insights = stories.filter(isInsight);
+  if (!insights.length && filters.learn && filters.due) {
+    return (
+      <div className="empty">
+        <CalendarCheck size={24} />
+        <h3>Nothing due today</h3>
+        <p><Link href={cognitionHref({ ...filters, due: false })}>Keep learning new insights</Link></p>
+      </div>
+    );
+  }
   if (!insights.length) return <EmptyFeed query={filters.query} kind="cognition" />;
   return (
     <ul className="feed cognition-cards">
@@ -55,7 +92,7 @@ export function CognitionCards({ stories, filters }: { stories: Story[]; filters
           </>
         );
         return (
-          <li key={story.id}>
+          <li key={story.id} id={`insight-${story.id}`}>
             <div className="feed-meta">
               <span className="domain-tag mind-tag">{cognitionDomainLabels[cognition.domain]}</span>
               <EvidenceBadge strength={study.evidence_strength} />
@@ -68,9 +105,7 @@ export function CognitionCards({ stories, filters }: { stories: Story[]; filters
             <p className="finding"><strong>Finding: </strong>{cognition.finding}</p>
             <div className="takeaway-box">
               <h4><Lightbulb size={15} aria-hidden="true" /> How to read people with this</h4>
-              {filters.learn
-                ? <details><summary>Think first, then reveal the takeaway</summary>{takeaway}</details>
-                : takeaway}
+              {filters.learn ? <LearningStep storyId={story.id} card={learning[story.id]} takeaway={takeaway} /> : takeaway}
             </div>
             <p className="caveat"><strong>Caveats: </strong>{cognition.caveats}</p>
             <div className="feed-bottom">
@@ -87,7 +122,7 @@ export function CognitionCards({ stories, filters }: { stories: Story[]; filters
 }
 
 /** Ingested psychology and neuroscience papers that still need a practical takeaway. */
-export function AwaitingTakeaways({ stories, count }: { stories: Story[]; count: number }) {
+export function AwaitingTakeaways({ stories, count, includeAll = false }: { stories: Story[]; count: number; includeAll?: boolean }) {
   return (
     <section className="panel" aria-labelledby="awaiting-title">
       <div className="panel-heading">
@@ -104,6 +139,12 @@ export function AwaitingTakeaways({ stories, count }: { stories: Story[]; count:
           ))}
         </ul>
       ) : <p className="panel-note">Run research to fetch new PubMed and journal papers. Ask Claude to turn them into insights with save_cognition_insight.</p>}
+      <p className="panel-note">
+        {includeAll ? "Showing all studies, including clinical and child or teen studies. " : "Showing studies of everyday adults. "}
+        <Link href={includeAll ? "/?view=cognition" : "/?view=cognition&audience=all"}>
+          {includeAll ? "Show everyday adults only" : "Include clinical and child or teen studies"}
+        </Link>
+      </p>
     </section>
   );
 }

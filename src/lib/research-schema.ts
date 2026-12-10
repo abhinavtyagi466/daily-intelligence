@@ -48,7 +48,10 @@ export const systemStatus = z.object({
   research_papers: z.number().int().nonnegative(),
   registered_sources: z.number().int().nonnegative(),
   latest_ingestion: runView.nullable(),
+  /** Finish time of the latest fully completed run (partial runs do not count). */
   last_successful_ingestion: timestamp.nullable(),
+  /** The latest fully completed run of each active research feed. */
+  last_completed_by_feed: z.array(z.object({ source: z.string(), run_id: z.uuid().nullable(), completed_at: timestamp.nullable() })),
 });
 
 export type WorkspaceAnalytics = z.output<typeof workspaceAnalytics>;

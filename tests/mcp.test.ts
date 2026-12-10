@@ -207,7 +207,8 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
   const source = { id: storyId, name: "Crossref", base_url: "https://api.crossref.org", source_type: "research_registry", enabled: true, last_successful_fetch: time };
   const run = {
     id: storyId, started_at: time, completed_at: time, execution_status: "completed",
-    records_collected: 1, records_created: 1, records_rejected: 0, errors: [], source: { name: "Crossref" },
+    records_collected: 1, records_created: 1, records_rejected: 0, errors: [],
+    records_filtered: 0, filter_reasons: {}, records_invalid: 0, records_save_failed: 0, records_noticed: 0, source: { name: "Crossref" },
   };
   const pubmedArticle = `<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID Version="1">40000001</PMID><Article>
     <Journal><Title>Emotion</Title></Journal><ArticleTitle>Faces in conversation</ArticleTitle>
@@ -233,7 +234,7 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
     }
     if (url.hostname === "eutils.ncbi.nlm.nih.gov" && path.endsWith("/efetch.fcgi")) return new Response(pubmedArticle);
     if (path.endsWith("/consume_mcp_quota")) return Response.json(true);
-    if (path.endsWith("/upsert_intelligence_story") || path.endsWith("/upsert_ai_story")) {
+    if (path.endsWith("/upsert_intelligence_story") || path.endsWith("/upsert_ai_story") || path.endsWith("/save_research_paper")) {
       const { p_story } = await body();
       if (p_story.ai_profile) savedProfile = p_story.ai_profile;
       return Response.json({ story_id: storyId, operation: "inserted", status: "stored", replayed: false });
@@ -258,6 +259,7 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
     }
     if (path.endsWith("/ingestion_runs")) return Response.json([run]);
     if (path.endsWith("/get_ai_workspace_snapshot")) return Response.json({ counts: { paper: 1 }, sectors: [], cognition_domains: [] });
+    if (path.endsWith("/get_research_focus")) return Response.json(null);
     if (path.endsWith("/get_workspace_analytics")) return Response.json({ daily: [{ date: "2026-01-01", count: 1 }], domains: [{ ...domain, count: 1 }] });
     if (path.endsWith("/get_patterns")) return Response.json({
       current: { from: "2026-01-01", through: "2026-01-14", stories: 1 },
@@ -293,11 +295,15 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
 
   const anonymous = await connect();
   const tools = (await anonymous.listTools()).tools;
-  const writeTools = ["run_crossref_ingestion", "run_neuro_ingestion", "save_ai_update", "save_cognition_insight", "save_startup", "save_story_connection", "upsert_story"];
+  const writeTools = [
+    "link_focus_evidence", "run_crossref_ingestion", "run_neuro_ingestion", "save_ai_update", "save_cognition_insight",
+    "save_research_focus", "save_startup", "save_story_connection", "submit_insight_review", "upsert_story",
+  ];
   const deleteTools = ["delete_workspace_record", "preview_workspace_delete"];
   const readTools = [
-    "get_ai_patterns", "get_cognition_digest", "get_content_map", "get_daily_briefing", "get_story", "get_system_status",
-    "get_workspace_overview", "list_cognition_insights", "list_ingestion_runs", "list_startups", "list_workspace_sources", "search_intelligence",
+    "get_ai_patterns", "get_cognition_digest", "get_content_map", "get_daily_briefing", "get_research_focus", "get_story", "get_system_status",
+    "get_workspace_overview", "list_cognition_insights", "list_ingestion_runs", "list_insights_for_review", "list_startups",
+    "list_workspace_sources", "search_intelligence",
   ];
   assert.deepEqual(tools.map(({ name }) => name).sort(), [...readTools, ...writeTools, ...deleteTools].sort());
   for (const tool of tools) {
@@ -401,7 +407,7 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
   assert.deepEqual(connection.structuredContent, { earlier_story_id: storyId, later_story_id: story.story_sources[0].id, changed: true });
 
   const map = workspaceContentMapResult.parse((await authorized.callTool({ name: "get_content_map", arguments: {} })).structuredContent);
-  assert.equal(map.pages.length, 12);
+  assert.equal(map.pages.length, 13);
   assert.ok(map.pages.find(({ id }) => id === "startups")?.sections.includes("Problem solved"));
   assert.ok(map.pages.find(({ id }) => id === "cognition")?.write_tools.includes("save_cognition_insight"));
   for (const page of map.pages) {
@@ -428,11 +434,12 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
 
   assert.deepEqual((await authorized.callTool({ name: "list_workspace_sources", arguments: {} })).structuredContent, { sources: [source] });
   const crossrefRun = await authorized.callTool({ name: "run_crossref_ingestion", arguments: {} });
-  assert.deepEqual(crossrefRun.structuredContent, { runs: [{ status: "completed", source: "Crossref", created: 1, id: storyId }] });
+  const screened = { filtered: 0, invalid: 0, save_failed: 0, noticed: 0 };
+  assert.deepEqual(crossrefRun.structuredContent, { runs: [{ status: "completed", source: "Crossref", created: 1, id: storyId, ...screened }] });
   const neuroRun = await authorized.callTool({ name: "run_neuro_ingestion", arguments: {} });
   assert.deepEqual(neuroRun.structuredContent, { runs: [
-    { status: "completed", source: "PubMed", created: 1, id: storyId },
-    { status: "completed", source: "Crossref", created: 1, id: storyId },
+    { status: "completed", source: "PubMed", created: 1, id: storyId, ...screened },
+    { status: "completed", source: "Crossref", created: 1, id: storyId, ...screened },
   ] });
   assert.deepEqual(startedSources, ["Crossref", "PubMed", "Crossref"]);
   assert.ok(requests.some((path: string) => path === "eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"));

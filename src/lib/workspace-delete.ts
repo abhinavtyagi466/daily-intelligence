@@ -25,6 +25,11 @@ export const deleteResult = z.object({
     paper_metadata: z.number().int().nonnegative().optional(),
     domain_assignments: z.number().int().nonnegative().optional(),
     story_connections: z.number().int().nonnegative().optional(),
+    correction_notices: z.number().int().nonnegative().optional(),
+    independent_reviews: z.number().int().nonnegative().optional(),
+    focus_evidence_links: z.number().int().nonnegative().optional(),
+    learning_cards: z.number().int().nonnegative().optional(),
+    learning_attempts: z.number().int().nonnegative().optional(),
   }).optional(),
 });
 

@@ -63,6 +63,20 @@ export function StartupCards({ stories, query }: { stories: Story[]; query?: str
               <div><dt>Product</dt><dd>{startup.product}</dd></div>
               <div><dt>Problem solved</dt><dd>{startup.problem_solved}</dd></div>
             </dl>
+            {(() => {
+              const gtm = startup.go_to_market;
+              const facts = [["First customer", gtm?.first_customer], ["Used before", gtm?.replaced], ["Reached by", gtm?.channel]].filter(([, value]) => value);
+              if (!facts.length && !gtm?.open_questions?.length) return null;
+              return (
+                <div className="gtm-block">
+                  <h4>First customer</h4>
+                  {facts.length > 0 && <dl className="startup-facts">
+                    {facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+                  </dl>}
+                  {gtm?.open_questions?.length ? <p className="muted"><strong>Still open:</strong> {gtm.open_questions.join("; ")}</p> : null}
+                </div>
+              );
+            })()}
             {(funding.lead_investors?.length || funding.total_raised_usd) ? (
               <p className="muted">
                 {funding.lead_investors?.length ? `Led by ${funding.lead_investors.join(", ")}. ` : ""}

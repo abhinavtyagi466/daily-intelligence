@@ -27,11 +27,11 @@ const profileFields = {
 const technologyFields = { ...profileFields, docs_url: httpsUrl.optional() };
 
 export const fundingRound = z.enum([
-  "pre_seed", "seed", "series_a", "series_b", "series_c", "series_d", "series_e_plus", "growth", "debt", "grant", "other",
+  "bootstrapped", "pre_seed", "seed", "series_a", "series_b", "series_c", "series_d", "series_e_plus", "growth", "debt", "grant", "other",
 ]);
 export type FundingRound = z.output<typeof fundingRound>;
 export const fundingRoundLabels: Record<FundingRound, string> = {
-  pre_seed: "Pre-seed", seed: "Seed", series_a: "Series A", series_b: "Series B", series_c: "Series C",
+  bootstrapped: "Bootstrapped", pre_seed: "Pre-seed", seed: "Seed", series_a: "Series A", series_b: "Series B", series_c: "Series C",
   series_d: "Series D", series_e_plus: "Series E+", growth: "Growth", debt: "Debt", grant: "Grant", other: "Other",
 };
 const usd = z.number().positive().max(1e13);
@@ -50,6 +50,13 @@ export const startupProfile = z.strictObject({
     total_raised_usd: usd.optional(),
     valuation_usd: usd.optional(),
   }),
+  /** How the first customer was won; fill only from a first-party source, else list the gap in open_questions. */
+  go_to_market: z.strictObject({
+    first_customer: note.optional(),
+    replaced: note.optional(),
+    channel: note.optional(),
+    open_questions: z.array(label).max(5).optional(),
+  }).optional(),
   founders: z.array(label).max(8).optional(),
   hq: label.optional(),
   founded: z.number().int().min(1900).max(2100).optional(),
@@ -172,6 +179,10 @@ export const upsertResult = z.object({
 });
 
 const domainSummary = z.object({ code: z.enum(domains), name: z.string() });
+/** Research audience set by feed screening: clinical and youth studies are kept but left out of the default learning queue. */
+export const paperAudience = z.enum(["general", "clinical", "youth"]);
+export type PaperAudience = z.output<typeof paperAudience>;
+export const paperAudienceLabels: Record<PaperAudience, string> = { general: "General", clinical: "Clinical", youth: "Children and teens" };
 const paperSummary = z.object({
   doi: z.string(), title: z.string(), authors: z.array(z.string()),
   publication_type: z.string(), peer_review_status: z.string(), paper_url: httpsUrl,
@@ -196,13 +207,29 @@ export const storyView = z.object({
   })),
   research_papers: paperSummary.nullable(),
   ai_profile: aiProfile.nullable().optional(),
+  /** Who a research paper is about; null when it was never screened. */
+  audience: paperAudience.nullable().optional(),
+  /** Set when screening hid the record from queues (for example a supplement); the record is kept. */
+  excluded_reason: z.string().nullable().optional(),
+  /** Corrections and retractions published about this story. */
+  story_notices: z.array(z.object({
+    kind: z.enum(["correction", "retraction"]), notice_url: httpsUrl, notice_title: z.string().nullable(), noted_at: storedDate,
+  })).optional(),
 });
 
 export const runView = z.object({
   id: z.uuid(), started_at: storedDate, completed_at: storedDate.nullable(),
   execution_status: z.enum(["running", "completed", "partial", "failed"]),
   records_collected: z.number().int(), records_created: z.number().int(),
+  /** Invalid plus save-failed records; the only failure count on runs recorded before screening. */
   records_rejected: z.number().int(), errors: z.array(z.string()),
+  /** Records screened out as not research; never an error. */
+  records_filtered: z.number().int().default(0),
+  filter_reasons: z.record(z.string(), z.number().int()).default({}),
+  /** Null on runs recorded before these counts existed. */
+  records_invalid: z.number().int().nullable().default(null),
+  records_save_failed: z.number().int().nullable().default(null),
+  records_noticed: z.number().int().default(0),
   source: z.object({ name: z.string() }),
 });
 

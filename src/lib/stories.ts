@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import {
   canonicalUrl, runView, sourceView, storyView, upsertResult,
-  type AIKind, type CognitionDomain, type EvidenceStrength, type FundingRound, type Story, type StoryInput,
+  type AIKind, type CognitionDomain, type EvidenceStrength, type FundingRound, type PaperAudience, type Story, type StoryInput,
 } from "./story-schema";
 
 const storyFields = (domainJoin = "") => `
@@ -12,10 +12,12 @@ const storyFields = (domainJoin = "") => `
   domain:domains!primary_domain_id${domainJoin}(code,name),
   story_domains(is_primary,domain:domains(code,name)),
   story_sources(id,source_url,source_title,published_at,retrieved_at,source_role,verification_status,source:sources(name)),
-  research_papers(doi,title,authors,publication_type,peer_review_status,paper_url)
+  research_papers(doi,title,authors,publication_type,peer_review_status,paper_url),
+  audience,excluded_reason,story_notices(kind,notice_url,notice_title,noted_at)
 `;
 const runFields = `
-  id,started_at,completed_at,execution_status,records_collected,records_created,records_rejected,errors,source:sources(name)
+  id,started_at,completed_at,execution_status,records_collected,records_created,records_rejected,errors,
+  records_filtered,filter_reasons,records_invalid,records_save_failed,records_noticed,source:sources(name)
 `;
 
 export class IdempotencyConflict extends Error {}
@@ -60,7 +62,15 @@ export type StoryListOptions = {
   round?: FundingRound;
   sector?: string;
   minFundingUsd?: number;
-  sort?: "recent" | "funding";
+  /** "earliest": bootstrapped/undisclosed raises first, then smallest disclosed raise, newest first on ties. */
+  sort?: "recent" | "funding" | "earliest";
+  /**
+   * Research audience label. "general" also matches unlabelled stories; "any" or omitted applies no
+   * audience filter. Records excluded by screening are always hidden unless `excludedOnly` is set.
+   */
+  audience?: PaperAudience | "any";
+  /** List only records hidden by screening (supplements, awards and similar). */
+  excludedOnly?: boolean;
   page?: number;
   size?: number;
   withCount?: boolean;
@@ -86,7 +96,13 @@ export async function listStories(client: SupabaseClient, options: StoryListOpti
   if (options.round) request = request.eq("ai_profile->startup->funding->>round", options.round);
   if (options.sector) request = request.ilike("ai_profile->startup->>sector", `%${options.sector.replace(/[\\%_]/g, "\\$&")}%`);
   if (options.minFundingUsd) request = request.gte("funding_usd", options.minFundingUsd);
+  // Every list hides records excluded by screening; only the "Filtered out" view shows them.
+  if (options.excludedOnly) request = request.not("excluded_reason", "is", null);
+  else request = request.is("excluded_reason", null);
+  if (options.audience === "general") request = request.or("audience.is.null,audience.eq.general");
+  else if (options.audience && options.audience !== "any") request = request.eq("audience", options.audience);
   if (options.sort === "funding") request = request.order("funding_usd", { ascending: false, nullsFirst: false });
+  if (options.sort === "earliest") request = request.order("funding_usd", { ascending: true, nullsFirst: true });
   const response = await request.order("intelligence_date", { ascending: false })
     .order("id").range(first, first + size - 1);
   const { data, count, error } = response;
@@ -113,12 +129,27 @@ export async function listRuns(client: SupabaseClient, limit = 10) {
   return z.array(runView).parse(data);
 }
 
+/** The latest fully completed run of each active research feed, or null when a feed has none. */
+export async function lastCompletedRuns(client: SupabaseClient) {
+  const feeds = await client.from("sources").select("id,name")
+    .eq("enabled", true).eq("source_type", "research_registry").order("name").limit(20);
+  if (feeds.error) throw new Error("Could not load research feeds");
+  const feedList = z.array(z.object({ id: z.uuid(), name: z.string() })).parse(feeds.data);
+  return Promise.all(feedList.map(async ({ id, name }) => {
+    const { data, error } = await client.from("ingestion_runs").select(runFields)
+      .eq("source_id", id).eq("execution_status", "completed").order("completed_at", { ascending: false }).limit(1);
+    if (error) throw new Error("Could not load ingestion runs");
+    return { source: name, run: z.array(runView).parse(data)[0] ?? null };
+  }));
+}
+
 export async function getDashboardMetrics(client: SupabaseClient) {
   const [stories, papers, sources, run] = await Promise.all([
     client.from("stories").select("id", { count: "exact", head: true }),
     countPapers(client),
     client.from("sources").select("id", { count: "exact", head: true }),
-    client.from("ingestion_runs").select(runFields).in("execution_status", ["completed", "partial"])
+    // Only a fully completed run counts as successful; partial runs had invalid records or failed writes.
+    client.from("ingestion_runs").select(runFields).eq("execution_status", "completed")
       .order("completed_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
   if ([stories, papers, sources, run].some((result) => result.error)) throw new Error("Could not load dashboard metrics");

@@ -13,7 +13,7 @@ import { getSystemStatus, searchIntelligence } from "../research";
 import { briefingResult, searchIntelligenceInput, searchIntelligenceResult, systemStatus } from "../research-schema";
 import {
   aiKinds, categorizedStoryUpsertInput, cognitionDomain, cognitionInput, evidenceStrength, fundingRound, mindDomains,
-  runView, sourceView, startupInput, storyReference, storyUpsertInput, storyView, upsertResult,
+  paperAudience, runView, sourceView, startupInput, storyReference, storyUpsertInput, storyView, upsertResult,
 } from "../story-schema";
 import { AITrackerMigrationRequired, getStory, IdempotencyConflict, listRuns, listSources, listStories, upsertStory } from "../stories";
 import { createServiceClient } from "../supabase/service";
@@ -21,6 +21,9 @@ import { workspaceContentMap, workspaceContentMapResult } from "../workspace-con
 import { deletePreviewInput, deleteRecordInput, deleteResult, workspaceDelete, WorkspaceDeleteMigrationRequired } from "../workspace-delete";
 import { getWorkspaceOverview, workspaceOverviewInput, workspaceOverviewResult } from "../workspace-overview";
 import { bearerChallenge, deleteScope, mcpConfig, readScope, verifyMcpToken, writeScope, type McpEndpoint } from "./auth";
+import type { ToolModule } from "./tool-kit";
+import { focusTools } from "./tools/focus";
+import { reviewTools } from "./tools/reviews";
 
 const getStoryResult = z.object({ story: storyView });
 const kolkataDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata", dateStyle: "short" });
@@ -35,9 +38,12 @@ const writeSecurity = { securitySchemes: [{ type: "oauth2", scopes: [writeScope]
 const deleteSecurity = { securitySchemes: [{ type: "oauth2", scopes: [deleteScope] }] };
 const maxBodySize = 65_536;
 const toolCall = z.object({ method: z.literal("tools/call"), params: z.object({ name: z.string() }) });
+/** Feature modules that register their own tools. See ./tool-kit. */
+const toolModules: ToolModule[] = [reviewTools, focusTools];
 const writeTools = new Set([
   "upsert_story", "save_ai_update", "save_startup", "save_cognition_insight", "save_story_connection",
   "run_crossref_ingestion", "run_neuro_ingestion",
+  ...toolModules.flatMap((tools) => tools.writeTools),
 ]);
 const deleteTools = new Set(["preview_workspace_delete", "delete_workspace_record"]);
 const claudeOrigin = "https://claude.ai";
@@ -195,6 +201,10 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
       source: z.string(),
       status: z.enum(["busy", "completed", "partial", "failed"]),
       id: z.uuid().optional(), created: z.number().int().nonnegative().optional(),
+      filtered: z.number().int().nonnegative().optional().describe("Records screened out as not research; not errors."),
+      invalid: z.number().int().nonnegative().optional(),
+      save_failed: z.number().int().nonnegative().optional(),
+      noticed: z.number().int().nonnegative().optional().describe("Corrections or retractions recorded on saved papers."),
     })),
   });
 
@@ -220,7 +230,7 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
   ));
   server.registerTool("save_startup", {
     title: "Save a funded startup",
-    description: "Save a startup to Funded Startups after a sourced funding announcement. Cite the announcement as canonical_url and in source_records. summary: what the company is building, in plain words. idea: the core insight. product: what customers use today. problem_solved: whose problem and why it matters. Record amount_usd only when disclosed (convert other currencies to USD and say so in the summary). Use list_startups first to avoid duplicates. Reuse the canonical URL to update a record.",
+    description: "Save a startup to Funded Startups after a sourced funding announcement. Cite the announcement as canonical_url and in source_records. summary: what the company is building, in plain words. idea: the core insight. product: what customers use today. problem_solved: whose problem and why it matters. Record amount_usd only when disclosed (convert other currencies to USD and say so in the summary). Fill startup.go_to_market (first_customer, replaced, channel) only when a first-party source (the company, its founders or its customers) states it; otherwise leave the fact out and list the gap in go_to_market.open_questions. Use round=bootstrapped for companies with no outside funding. Use list_startups first to avoid duplicates. Reuse the canonical URL to update a record.",
     inputSchema: startupInput,
     outputSchema: upsertResult,
     annotations: writeAnnotations,
@@ -236,7 +246,7 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
       sector: z.string().trim().min(1).max(100).optional(),
       round: fundingRound.optional(),
       min_funding_usd: z.number().positive().optional(),
-      sort: z.enum(["funding", "recent"]).default("funding"),
+      sort: z.enum(["funding", "recent", "earliest"]).default("funding").describe("earliest = bootstrapped or undisclosed raises first, then smallest disclosed raise"),
       limit: z.number().int().min(1).max(25).default(12),
     }),
     outputSchema: z.object({ stories: z.array(storyView) }),
@@ -261,20 +271,22 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
   ));
   server.registerTool("list_cognition_insights", {
     title: "List human cognition insights",
-    description: "Read saved cognition insights, newest first, filtered by domain, evidence strength or keywords. Set pending=true to list ingested psychology and neuroscience papers that do not have a practical takeaway yet.",
+    description: "Read saved cognition insights, newest first, filtered by domain, evidence strength or keywords. Set pending=true to list ingested psychology and neuroscience papers that do not have a practical takeaway yet; by default these are general-audience papers only, so set audience to clinical, youth or all to include clinical and child or teen studies. Records screened out as supplements or notices never appear.",
     inputSchema: z.strictObject({
       domain: cognitionDomain.optional(),
       strength: evidenceStrength.optional(),
       query: z.string().trim().min(1).max(120).optional(),
       pending: z.boolean().default(false),
+      audience: z.union([paperAudience, z.literal("all")]).default("general")
+        .describe("With pending=true: which papers to list. general also includes papers saved before screening."),
       limit: z.number().int().min(1).max(25).default(12),
     }),
     outputSchema: z.object({ stories: z.array(storyView) }),
     annotations: readAnnotations,
     _meta: readSecurity,
-  }, ({ domain, strength, query, pending, limit }) => authorized(readScope, async (client, actor) => {
+  }, ({ domain, strength, query, pending, audience, limit }) => authorized(readScope, async (client, actor) => {
     const feed = await listStories(client, pending
-      ? { kind: "paper", domainCodes: mindDomains, query, size: limit, withCount: false }
+      ? { kind: "paper", domainCodes: mindDomains, audience: audience === "all" ? "any" : audience, query, size: limit, withCount: false }
       : { kind: "cognition", cognitionDomain: domain, strength, query, size: limit, withCount: false });
     await auditRead(client, actor, "cognition.read", "story");
     return result({ stories: feed.stories });
@@ -318,7 +330,7 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
   }));
   server.registerTool("get_system_status", {
     title: "Get workspace status",
-    description: "Read stored record totals, database reachability, and the latest ingestion status.",
+    description: "Read stored record totals, database reachability, the latest ingestion run, and the last fully completed run of each research feed (partial runs do not count as successful).",
     inputSchema: z.strictObject({}),
     outputSchema: systemStatus,
     annotations: readAnnotations,
@@ -342,7 +354,7 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
   }));
   server.registerTool("list_ingestion_runs", {
     title: "Read ingestion history",
-    description: "Read the System Health page's recent real runs, their source, timing, status, record counts and errors.",
+    description: "Read the System Health page's recent real runs, their source, timing, status, record counts and errors. records_filtered counts records screened out as not research (filter_reasons gives counts per reason) and is never an error; records_invalid and records_save_failed are the failures (null on runs recorded before screening, where records_rejected is the only failure count); records_noticed counts corrections or retractions recorded on saved papers.",
     inputSchema: z.strictObject({ limit: z.number().int().min(1).max(30).default(10) }),
     outputSchema: z.object({ runs: z.array(runView) }),
     annotations: readAnnotations,
@@ -354,7 +366,7 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
   }));
   server.registerTool("run_neuro_ingestion", {
     title: "Fetch new cognition and neuropsychology research",
-    description: "Use when the user asks for new research. Fetches recent human studies from PubMed (emotion, social cognition, nonverbal communication, empathy, deception, decision-making, personality) and new articles from followed psychology, neuroscience and AI journals on Crossref. Saves them as papers and records one run per feed in System Health. Then use list_cognition_insights(pending=true) to write takeaways.",
+    description: "Use when the user asks for new research. Fetches recent human studies from PubMed (emotion, social cognition, nonverbal communication, empathy, deception, decision-making, personality) and new articles from followed psychology, neuroscience and AI journals on Crossref. Screens out supplements, awards, front matter and corrections, records corrections and retractions on papers already saved, labels clinical and child or teen studies, saves the rest as papers and records one run per feed in System Health. Then use list_cognition_insights(pending=true) to write takeaways.",
     inputSchema: z.strictObject({}),
     outputSchema: ingestionOutput,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
@@ -362,7 +374,7 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
   }, () => authorized(writeScope, async (_, actor) => result({ runs: await ingestNeuroResearch(actor) })));
   server.registerTool("run_crossref_ingestion", {
     title: "Run Crossref journal ingestion",
-    description: "Fetch new articles from the followed Crossref journals only and record the run in System Health. Returns busy for an existing in-progress run. Prefer run_neuro_ingestion to fetch every research feed.",
+    description: "Fetch new articles from the followed Crossref journals only, screened like run_neuro_ingestion, and record the run in System Health. Returns busy for an existing in-progress run. Prefer run_neuro_ingestion to fetch every research feed.",
     inputSchema: z.strictObject({}),
     outputSchema: ingestionOutput,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
@@ -405,6 +417,13 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
     annotations: writeAnnotations,
     _meta: writeSecurity,
   }, (input) => authorized(writeScope, async (client, actor) => result(await saveStoryConnection(client, input, actor))));
+
+  for (const tools of toolModules) {
+    tools.register({
+      server, endpoint, authorized, result, failure, auditRead, readScope, writeScope,
+      readAnnotations, writeAnnotations, readSecurity, writeSecurity,
+    });
+  }
 
   const transport = new WebStandardStreamableHTTPServerTransport({
     enableJsonResponse: true,

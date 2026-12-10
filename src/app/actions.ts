@@ -41,7 +41,9 @@ export async function runResearch(): Promise<ActionState> {
     const created = runs.reduce((sum, run) => sum + ("created" in run ? run.created : 0), 0);
     const problems = runs.filter(({ status }) => status !== "completed").map(({ source, status }) =>
       `${source} ${status === "busy" ? "is already running" : status === "failed" ? "failed" : "completed with errors"}`);
-    const added = created ? `Added ${created} new papers.` : "No new papers.";
+    const filtered = runs.reduce((sum, run) => sum + ("filtered" in run ? run.filtered : 0), 0);
+    const added = `${created ? `Added ${created.toLocaleString("en-IN")} new papers.` : "No new papers."}${
+      filtered ? ` Left out ${filtered.toLocaleString("en-IN")} supplements, notices and other non-research items.` : ""}`;
     if (problems.length === runs.length && !created) return { message: `${problems.join("; ")}. See System Health for details.` };
     return problems.length
       ? { message: `${added} ${problems.join("; ")}.` }

@@ -2,6 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { storyInput } from "../story-schema";
+import type { NoticeKind, RecordFacts } from "./classify";
 import { fetchWithRetry, plainText, summarize, type SourceAdapter } from "./crossref";
 
 const eutils = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils";
@@ -41,7 +42,21 @@ const article = z.object({
   authors: z.array(z.string()),
   publication_type: z.string(),
 });
-export type PubmedArticle = z.output<typeof article>;
+export type PubmedArticle = z.output<typeof article> & {
+  publication_types: string[];
+  corrections: { type: string; pmid?: string; doi?: string }[];
+};
+
+/** Enough of an article to screen it; the DOI may be missing (skipped, not invalid). */
+const screened = article.pick({ pmid: true, title: true, abstract: true }).extend({
+  doi: article.shape.doi.optional(),
+  publication_types: z.array(z.string()).default([]),
+  corrections: z.array(z.object({ type: z.string(), pmid: z.string().regex(/^\d+$/).optional(), doi: z.string().optional() })).default([]),
+});
+/** CommentsCorrections reference types: the notice this record is, or the notices published about it. */
+const noticeFor: Record<string, NoticeKind> = { ErratumFor: "correction", ExpressionOfConcernFor: "correction", RetractionOf: "retraction" };
+const noticeIn: Record<string, NoticeKind> = { ErratumIn: "correction", ExpressionOfConcernIn: "correction", RetractionIn: "retraction" };
+const pubmedUrl = (pmid: string) => `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`;
 
 const months: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
 
@@ -67,8 +82,16 @@ function date(xml: string | undefined) {
 
 /** Extracts the fields used by the workspace from one PubmedArticle element of an efetch response. */
 export function parsePubmedArticle(raw: string): Partial<PubmedArticle> {
-  // Reference lists carry DOIs of cited works; only the article's own identifiers matter.
-  const xml = raw.replace(/<ReferenceList>[\s\S]*?<\/ReferenceList>/g, "");
+  // Corrections are read first; they and reference lists carry identifiers of other works.
+  const corrections = [...raw.matchAll(/<CommentsCorrections\b[^>]*RefType="([A-Za-z]+)"[^>]*>([\s\S]*?)<\/CommentsCorrections>/g)]
+    .filter(([, type]) => type in noticeFor || type in noticeIn)
+    .map(([, type, body]) => {
+      const doi = /doi:\s*(10\.\d{4,9}\/[^\s<]+?)\.?(?:\s|<|$)/i.exec(body)?.[1]?.toLowerCase();
+      const pmid = first(body, /<PMID[^>]*>(\d+)<\/PMID>/);
+      return { type, ...(pmid ? { pmid } : {}), ...(doi ? { doi } : {}) };
+    });
+  const xml = raw.replace(/<ReferenceList>[\s\S]*?<\/ReferenceList>/g, "")
+    .replace(/<CommentsCorrectionsList>[\s\S]*?<\/CommentsCorrectionsList>/g, "");
   const abstract = [...xml.matchAll(/<AbstractText([^>]*)>([\s\S]*?)<\/AbstractText>/g)].map(([, attributes, text]) => {
     const label = /Label="([^"]+)"/.exec(attributes)?.[1];
     const body = xmlText(text);
@@ -94,6 +117,8 @@ export function parsePubmedArticle(raw: string): Partial<PubmedArticle> {
       : types.includes("systematic review") ? "systematic-review"
       : types.includes("randomized controlled trial") ? "randomized-controlled-trial"
       : types.includes("review") ? "review" : "journal-article",
+    publication_types: types,
+    corrections,
   };
 }
 
@@ -134,6 +159,19 @@ export const pubmed: SourceAdapter = {
     return { items, cursor: next < count ? String(next) : undefined };
   },
 
+  inspect(record) {
+    const data = screened.parse(record);
+    return {
+      title: data.title,
+      abstract: data.abstract,
+      publicationTypes: data.publication_types,
+      doi: data.doi?.toLowerCase(),
+      url: pubmedUrl(data.pmid),
+      updates: data.corrections.flatMap(({ type, pmid, doi }) => noticeFor[type] ? [{ kind: noticeFor[type], target: { pmid, doi } }] : []),
+      noticesOnSelf: data.corrections.flatMap(({ type, pmid }) => noticeIn[type] && pmid ? [{ kind: noticeIn[type], url: pubmedUrl(pmid) }] : []),
+    } satisfies RecordFacts;
+  },
+
   normalize(record) {
     const data = article.parse(record);
     const doiPath = data.doi.split("/").map(encodeURIComponent).join("/");
@@ -146,7 +184,7 @@ export const pubmed: SourceAdapter = {
         published_at: data.published_at,
         domains: neuro ? ["neuroscience", "psychology"] : ["psychology"],
         source_records: [{
-          source_name: "PubMed", source_url: `https://pubmed.ncbi.nlm.nih.gov/${data.pmid}/`,
+          source_name: "PubMed", source_url: pubmedUrl(data.pmid),
           source_title: data.title, published_at: data.published_at,
         }],
       }),

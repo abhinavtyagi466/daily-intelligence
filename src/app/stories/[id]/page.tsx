@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DashboardShell, sections } from "@/components/dashboard-shell";
+import { IndependentReviews } from "@/components/evidence-audit";
 import { EvidenceBadge, formatUsd, localTime, storyDate } from "@/components/research-feed";
 import {
   cognitionDomainLabels, fundingRoundLabels, replicationLabels, storyKind, storyReference, studyDesignLabels,
@@ -10,7 +11,7 @@ import { requireDashboardAccess } from "@/lib/supabase/session";
 import { storyTodayLabel } from "@/lib/workspace-date";
 
 export default async function StoryDetail({ params }: { params: Promise<{ id: string }> }) {
-  const { client } = await requireDashboardAccess();
+  const { client, role } = await requireDashboardAccess();
   const parsed = storyReference.safeParse({ story_id: (await params).id });
   if (!parsed.success) notFound();
   const story = await getStory(client, parsed.data.story_id);
@@ -42,6 +43,13 @@ export default async function StoryDetail({ params }: { params: Promise<{ id: st
         </div>
         <h1>{story.title}</h1>
         <p className="muted">{storyDate(story)}</p>
+        {story.story_notices?.map((notice) => (
+          <p key={notice.notice_url}>
+            <a href={notice.notice_url} target="_blank" rel="noreferrer" className={`notice-tag notice-${notice.kind}`}>
+              {notice.kind === "retraction" ? "This paper has a retraction notice" : "This paper has a correction notice"}
+            </a>
+          </p>
+        ))}
       </div>
       <section className="panel detail-panel">
         <div className="panel-heading"><h2>Summary</h2>
@@ -71,6 +79,10 @@ export default async function StoryDetail({ params }: { params: Promise<{ id: st
             <div><dt>Product</dt><dd>{startup.product}</dd></div>
             <div><dt>Problem solved</dt><dd>{startup.problem_solved}</dd></div>
             <div><dt>Round</dt><dd>{fundingRoundLabels[startup.funding.round]}{startup.funding.announced_on && <> · <time dateTime={startup.funding.announced_on}>{startup.funding.announced_on}</time></>}</dd></div>
+            {startup.go_to_market?.first_customer && <div><dt>First customer</dt><dd>{startup.go_to_market.first_customer}</dd></div>}
+            {startup.go_to_market?.replaced && <div><dt>Replaced</dt><dd>{startup.go_to_market.replaced}</dd></div>}
+            {startup.go_to_market?.channel && <div><dt>How they reached them</dt><dd>{startup.go_to_market.channel}</dd></div>}
+            {startup.go_to_market?.open_questions?.length ? <div><dt>Still open</dt><dd>{startup.go_to_market.open_questions.join("; ")}</dd></div> : null}
             {startup.funding.lead_investors?.length ? <div><dt>Lead investors</dt><dd>{startup.funding.lead_investors.join(", ")}</dd></div> : null}
             {startup.funding.total_raised_usd && <div><dt>Total raised</dt><dd>{formatUsd(startup.funding.total_raised_usd)}</dd></div>}
             {startup.funding.valuation_usd && <div><dt>Valuation</dt><dd>{formatUsd(startup.funding.valuation_usd)}</dd></div>}
@@ -99,6 +111,7 @@ export default async function StoryDetail({ params }: { params: Promise<{ id: st
           </dl>
         </section>
       )}
+      {cognition && <IndependentReviews client={client} storyId={story.id} operator={role === "operator"} />}
       {(profile?.why_it_matters || profile?.watch_next || (profile?.kind === "paper" && profile.reading_focus)) && (
         <section className="panel detail-panel">
           <div className="panel-heading"><h2>Research notes</h2></div>

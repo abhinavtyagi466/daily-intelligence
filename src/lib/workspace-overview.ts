@@ -2,11 +2,12 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import { focusSummary, getResearchFocusIfReady, summarizeFocus, type ResearchFocus } from "./focus";
 import { getAIPatterns } from "./patterns";
 import { getReadingPriorities, readingPriority } from "./reading-priorities";
 import { getAIWorkspaceSnapshot, getWorkspaceAnalytics } from "./research";
 import { aiWorkspaceSnapshot, workspaceAnalytics } from "./research-schema";
-import { aiKind, httpsUrl, runView, storyKind, storyView } from "./story-schema";
+import { aiKind, httpsUrl, runView, storyKind, storyView, type Story } from "./story-schema";
 import { listRuns, listStories } from "./stories";
 import { workspaceDay } from "./workspace-date";
 
@@ -25,13 +26,34 @@ export const workspaceOverviewResult = z.object({
   })),
   top_funded: z.array(storyView),
   latest_insight: storyView.nullable(),
+  research_focus: focusSummary.nullable(),
   reading_priorities: z.array(readingPriority),
 });
 
+/** Ranks the reading queue, putting saved stories that match the pinned question's search terms first. */
+async function loadReadingPriorities(
+  client: SupabaseClient, feed: Promise<{ stories: Story[] }>, focus: Promise<ResearchFocus | null>,
+) {
+  // The queue still works without the question if it cannot be loaded.
+  const [entries, question] = await Promise.all([feed, focus.catch(() => null)]);
+  // Searches the whole saved history, not just the latest records, so an older match can surface.
+  const matches = question ? (await listStories(client, { query: question.search_terms, size: 8, withCount: false })).stories : [];
+  return {
+    question: question?.question ?? null,
+    priorities: getReadingPriorities(entries.stories, question && {
+      search_terms: question.search_terms, matches, linked: question.evidence.map(({ story_id }) => story_id),
+    }),
+  };
+}
+
 /** Starts every Command Center query at once so the page can stream each panel as it resolves. */
 export function loadWorkspaceOverview(client: SupabaseClient, days: number) {
+  const feed = listStories(client, { size: 12, withCount: false });
+  const focus = getResearchFocusIfReady(client);
   return {
-    feed: listStories(client, { size: 12, withCount: false }),
+    feed,
+    focus,
+    reading: loadReadingPriorities(client, feed, focus),
     snapshot: getAIWorkspaceSnapshot(client, days),
     analytics: getWorkspaceAnalytics(client, days),
     patterns: getAIPatterns(client, days, false),
@@ -42,9 +64,9 @@ export function loadWorkspaceOverview(client: SupabaseClient, days: number) {
 }
 
 export async function getWorkspaceOverview(client: SupabaseClient, days: number) {
-  const { feed, snapshot, analytics, patterns, runs, funded, insight } = loadWorkspaceOverview(client, days);
-  const [entries, category_snapshot, activity, report, history, startups, insights] =
-    await Promise.all([feed, snapshot, analytics, patterns, runs, funded, insight]);
+  const { feed, focus, reading, snapshot, analytics, patterns, runs, funded, insight } = loadWorkspaceOverview(client, days);
+  const [entries, question, queue, category_snapshot, activity, report, history, startups, insights] =
+    await Promise.all([feed, focus, reading, snapshot, analytics, patterns, runs, funded, insight]);
   const date_ist = workspaceDay();
   return {
     days, date_ist, category_snapshot, activity, coverage_summary: report.summary.slice(0, 2),
@@ -58,6 +80,7 @@ export async function getWorkspaceOverview(client: SupabaseClient, days: number)
     }),
     top_funded: startups.stories,
     latest_insight: insights.stories[0] ?? null,
-    reading_priorities: getReadingPriorities(entries.stories),
+    research_focus: question ? summarizeFocus(question) : null,
+    reading_priorities: queue.priorities,
   };
 }

@@ -16,6 +16,8 @@ const expectedTools = [
   "save_startup", "list_startups", "save_cognition_insight", "list_cognition_insights", "get_cognition_digest",
   "get_story", "upsert_story", "search_intelligence", "get_system_status", "get_daily_briefing", "get_ai_patterns",
   "save_story_connection",
+  "get_research_focus", "save_research_focus", "link_focus_evidence",
+  "list_insights_for_review", "submit_insight_review",
 ];
 
 async function verifyTools(url) {

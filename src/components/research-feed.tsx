@@ -1,6 +1,9 @@
 import { CircleDot, FileText, Search } from "lucide-react";
 import Link from "next/link";
-import { cognitionDomainLabels, fundingRoundLabels, storyKind, type AIKind, type IngestionRun, type Story } from "@/lib/story-schema";
+import { skipReasonLabels, type SkipReason } from "@/lib/ingestion/classify";
+import {
+  cognitionDomainLabels, fundingRoundLabels, paperAudienceLabels, storyKind, type AIKind, type IngestionRun, type Story,
+} from "@/lib/story-schema";
 import { storyTodayLabel, workspaceDay } from "@/lib/workspace-date";
 
 export const kindLabels = {
@@ -76,6 +79,12 @@ export function StoryFeed({ stories, query, kind }: { stories: Story[]; query?: 
             <span>{kindLabels[storyKind(story)]}</span>
             {cognition && <EvidenceBadge strength={cognition.study.evidence_strength} />}
             {profile?.kind === "paper" && profile.paper?.peer_review_status === "preprint" && <span>Preprint</span>}
+            {story.audience && story.audience !== "general" && <span className="audience-tag">{paperAudienceLabels[story.audience]}</span>}
+            {story.story_notices?.map((notice) => (
+              <a key={notice.notice_url} href={notice.notice_url} target="_blank" rel="noreferrer" className={`notice-tag notice-${notice.kind}`}>
+                {notice.kind === "retraction" ? "Retraction notice" : "Correction notice"}
+              </a>
+            ))}
           </div>
           <h3><Link href={`/stories/${story.id}`} prefetch={false}>{story.title}</Link></h3>
           {startup && (
@@ -102,17 +111,50 @@ export function StoryFeed({ stories, query, kind }: { stories: Story[]; query?: 
   );
 }
 
+const count = (value: number) => value.toLocaleString("en-IN");
+
+function reasonLabel(reason: string) {
+  return skipReasonLabels[reason as SkipReason] ?? reason.replaceAll("_", " ");
+}
+
 export function RunSummary({ run }: { run: IngestionRun }) {
+  // Runs recorded before screening only have one combined failure count.
+  const legacy = run.records_invalid === null && run.records_save_failed === null;
+  const reasons = Object.entries(run.filter_reasons).filter(([, value]) => value > 0).sort(([, a], [, b]) => b - a);
   return (
     <div className="run-summary">
       <div className="run-heading"><strong>{run.source.name}</strong><RunStatus status={run.execution_status} /></div>
       <p className="muted">Started {localTime(run.started_at)}</p>
       <dl className="run-counts">
-        <div><dt>Collected</dt><dd>{run.records_collected}</dd></div>
-        <div><dt>New stories</dt><dd>{run.records_created}</dd></div>
-        <div><dt>Rejected</dt><dd>{run.records_rejected}</dd></div>
+        <div><dt>Collected</dt><dd>{count(run.records_collected)}</dd></div>
+        <div><dt>New papers</dt><dd>{count(run.records_created)}</dd></div>
+        <div><dt>Filtered out</dt><dd>{count(run.records_filtered)}</dd></div>
+        {legacy ? <div><dt>Rejected</dt><dd>{count(run.records_rejected)}</dd></div> : <>
+          <div><dt>Invalid</dt><dd>{count(run.records_invalid ?? 0)}</dd></div>
+          <div><dt>Not saved</dt><dd>{count(run.records_save_failed ?? 0)}</dd></div>
+        </>}
+        {run.records_noticed > 0 && <div><dt>Notices added</dt><dd>{count(run.records_noticed)}</dd></div>}
       </dl>
+      {reasons.length > 0 && (
+        <p className="run-reasons">Filtered: {reasons.map(([reason, value]) => `${reasonLabel(reason)} ${count(value)}`).join(" · ")}</p>
+      )}
       {run.errors.length > 0 && <ul className="run-errors">{run.errors.map((error) => <li key={error}>{error}</li>)}</ul>}
     </div>
+  );
+}
+
+/** The latest fully completed run per feed. Partial runs are not counted as successful. */
+export function LastCompletedRuns({ feeds }: { feeds: { source: string; run: IngestionRun | null }[] }) {
+  if (!feeds.length) return null;
+  return (
+    <ul className="last-completed">
+      {feeds.map(({ source, run }) => (
+        <li key={source}>
+          <strong>{source}</strong>
+          <span className="muted">{run ? `Last fully successful run ${localTime(run.completed_at)}` : "No fully successful run yet"}</span>
+          {run && <span className="muted">{count(run.records_created)} new · {count(run.records_filtered)} filtered out</span>}
+        </li>
+      ))}
+    </ul>
   );
 }

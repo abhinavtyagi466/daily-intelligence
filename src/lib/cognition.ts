@@ -36,7 +36,8 @@ export async function getCognitionDigest(client: SupabaseClient, days: number, p
   const since = workspaceDay(new Date(Date.now() - (days - 1) * 86_400_000).toISOString());
   const [insights, pending] = await Promise.all([
     listStories(client, { kind: "cognition", size: 60, withCount: false }),
-    listStories(client, { kind: "paper", domainCodes: mindDomains, size: 1 }),
+    // Counts the same general-audience queue the dashboard and list_cognition_insights(pending) show.
+    listStories(client, { kind: "paper", domainCodes: mindDomains, audience: "general", size: 1 }),
   ]);
   const domains = new Map<z.output<typeof cognitionDomain>, z.output<typeof cognitionDigest>["domains"][number]["insights"]>();
   for (const story of insights.stories) {

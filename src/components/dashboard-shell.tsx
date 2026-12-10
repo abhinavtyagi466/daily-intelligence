@@ -1,4 +1,4 @@
-import { Activity, BookOpen, Brain, ChartNoAxesCombined, ClipboardList, Cpu, Database, HandCoins, LayoutDashboard, LogOut, Radar, TrendingUp } from "lucide-react";
+import { Activity, BookOpen, Brain, ChartNoAxesCombined, ClipboardList, Cpu, Database, HandCoins, LayoutDashboard, LogOut, Radar, Target, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import { signOut } from "@/app/actions";
 import type { View } from "@/lib/views";
@@ -9,6 +9,7 @@ export type { View };
 
 export const sections = [
   { id: "overview", label: "Command Center", mobileLabel: "Home", icon: LayoutDashboard, href: "/" },
+  { id: "focus", label: "Focus", icon: Target, href: "/?view=focus" },
   { id: "trends", label: "AI Trends", mobileLabel: "Trends", icon: TrendingUp, href: "/?view=trends", kind: "trend" },
   { id: "technologies", label: "New Technologies", icon: Cpu, href: "/?view=technologies", kind: "technology" },
   { id: "startups", label: "Funded Startups", mobileLabel: "Startups", icon: HandCoins, href: "/?view=startups", kind: "startup" },

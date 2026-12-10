@@ -5,15 +5,21 @@ import { AwaitingTakeaways, CognitionCards, CognitionDomainTabs, cognitionHref, 
 import { DashboardShell, sections, type View } from "@/components/dashboard-shell";
 import { RunResearchButton } from "@/components/dashboard-controls";
 import { DashboardOverview } from "@/components/dashboard-overview";
+import { EvidenceAuditPanel } from "@/components/evidence-audit";
+import { FocusView } from "@/components/focus-panel";
+import { DueReviewsPanel } from "@/components/learning-review";
 import { ObservedTrends, PatternExplorer } from "@/components/patterns";
-import { localTime, RunSummary, StoryFeed } from "@/components/research-feed";
+import { LastCompletedRuns, localTime, RunSummary, StoryFeed } from "@/components/research-feed";
 import { StartupCards, TopRaises } from "@/components/startups-board";
 import { Button } from "@/components/ui/button";
 import { patternFocus } from "@/lib/pattern-schema";
+import { getLearningCards, getLearningOverview, listDueStories } from "@/lib/learning";
 import { getAIPatterns } from "@/lib/patterns";
 import { getAIWorkspaceSnapshot } from "@/lib/research";
-import { cognitionDomain, evidenceStrength, fundingRound, fundingRoundLabels, mindDomains } from "@/lib/story-schema";
-import { listRuns, listSources, listStories, type StoryListOptions } from "@/lib/stories";
+import {
+  cognitionDomain, evidenceStrength, fundingRound, fundingRoundLabels, mindDomains, paperAudience, paperAudienceLabels,
+} from "@/lib/story-schema";
+import { lastCompletedRuns, listRuns, listSources, listStories, type StoryListOptions } from "@/lib/stories";
 import { requireDashboardAccess } from "@/lib/supabase/session";
 
 export const maxDuration = 60;
@@ -21,6 +27,7 @@ const pageSize = 12;
 
 const subtitles: Record<View, string> = {
   overview: "AI frontier and human cognition in one place: what is new, who is funded, and what the research says about people.",
+  focus: "One question for the week: your current answer, the evidence on both sides, and what would change your mind.",
   trends: "Follow emerging AI topics, the evidence behind them, and what to watch next.",
   technologies: "Track technology releases and research-backed engineering methods.",
   startups: "Recently funded startups: what they are building, the problem they solve, and who backed them.",
@@ -83,13 +90,15 @@ export default async function Dashboard({ searchParams }: {
   let body;
   if (view === "overview") {
     const selectedRange = params.range === "7" ? 7 : params.range === "30" ? 30 : 14;
-    body = <DashboardOverview client={client} days={selectedRange} />;
+    body = <DashboardOverview client={client} days={selectedRange} role={role} />;
+  } else if (view === "focus") {
+    body = <FocusView client={client} role={role} />;
   } else if (view === "patterns") {
     const days = params.range === "14" ? 14 : params.range === "30" ? 30 : 7;
     const focus = patternFocus.catch("all").parse(param("focus"));
     body = <PatternExplorer report={await getAIPatterns(client, days, true, focus)} days={days} focus={focus} />;
   } else if (view === "startups") {
-    const sort = param("sort") === "recent" ? "recent" : "funding";
+    const sort = param("sort") === "recent" ? "recent" : param("sort") === "earliest" ? "earliest" : "funding";
     const round = fundingRound.safeParse(param("round")).data;
     const options: StoryListOptions = { kind: "startup", query, round, sort, page, size: pageSize };
     const [feed, top] = await Promise.all([
@@ -102,6 +111,7 @@ export default async function Dashboard({ searchParams }: {
         <SearchPanel view={view} label={section.label} query={query} count={feed.count} filters={<>
           <select className="filter-select" name="sort" aria-label="Sort startups" key={`sort-${sort}`} defaultValue={sort}>
             <option value="funding">Largest raise first</option>
+            <option value="earliest">Smallest or undisclosed raise first</option>
             <option value="recent">Most recent first</option>
           </select>
           <select className="filter-select" name="round" aria-label="Funding round" key={`round-${round}`} defaultValue={round ?? ""}>
@@ -119,27 +129,44 @@ export default async function Dashboard({ searchParams }: {
       domain: cognitionDomain.safeParse(param("domain")).data,
       strength: evidenceStrength.safeParse(param("strength")).data,
       learn: param("learn") === "1",
+      due: param("learn") === "1" && param("due") === "1",
       query,
     };
+    const dueIds = filters.due ? await getLearningOverview(client).then(({ due }) => due.map(({ story_id }) => story_id), (error) => {
+      console.error("Could not load due reviews", error instanceof Error ? error.message : error);
+      return [];
+    }) : null;
     const [feed, pending, snapshot] = await Promise.all([
-      listStories(client, { kind: "cognition", cognitionDomain: filters.domain, strength: filters.strength, query, page, size: pageSize }),
-      listStories(client, { kind: "paper", domainCodes: mindDomains, size: 6 }),
+      dueIds ? listDueStories(client, { dueIds, cognitionDomain: filters.domain, strength: filters.strength, query, page, size: pageSize })
+        : listStories(client, { kind: "cognition", cognitionDomain: filters.domain, strength: filters.strength, query, page, size: pageSize }),
+      // General-audience papers by default; ?audience=all also lists clinical and child or teen studies.
+      listStories(client, { kind: "paper", domainCodes: mindDomains, audience: param("audience") === "all" ? "any" : "general", size: 6 }),
       getAIWorkspaceSnapshot(client, 30),
     ]);
     const counts = Object.fromEntries(snapshot.cognition_domains.map(({ domain, count }) => [domain, count]));
+    const learning = filters.learn ? await getLearningCards(client, feed.stories.map(({ id }) => id)).catch((error) => {
+      console.error("Could not load review progress", error instanceof Error ? error.message : error);
+      return {};
+    }) : {};
     body = (
       <div className="panel-stack">
         <section className="panel cognition-controls">
           <CognitionDomainTabs filters={filters} counts={counts} />
           <div className="feed-meta">
             <Link href={cognitionHref({ ...filters, learn: !filters.learn })} className="learn-toggle" aria-pressed={filters.learn}>
-              {filters.learn ? "Learning mode on: takeaways hidden until you reveal them" : "Turn on learning mode"}
+              {filters.learn ? "Learning mode on: write your answer, then see the takeaway" : "Turn on learning mode"}
             </Link>
+            {filters.learn && (
+              <Link href={cognitionHref({ ...filters, due: !filters.due })} className="learn-toggle" aria-pressed={filters.due}>
+                {filters.due ? "Showing only insights due today" : "Show only insights due today"}
+              </Link>
+            )}
           </div>
         </section>
         <SearchPanel view={view} label={section.label} query={query} count={feed.count} filters={<>
           {filters.domain && <input type="hidden" name="domain" value={filters.domain} />}
           {filters.learn && <input type="hidden" name="learn" value="1" />}
+          {filters.due && <input type="hidden" name="due" value="1" />}
           <select className="filter-select" name="strength" aria-label="Evidence strength" key={`strength-${filters.strength}`} defaultValue={filters.strength ?? ""}>
             <option value="">Any evidence</option>
             <option value="strong">Strong evidence</option>
@@ -147,10 +174,12 @@ export default async function Dashboard({ searchParams }: {
             <option value="weak">Weak evidence</option>
           </select>
         </>}>
-          <CognitionCards stories={feed.stories} filters={filters} />
+          <CognitionCards stories={feed.stories} filters={filters} learning={learning} />
           <Pagination page={page} count={feed.count} href={(next) => `${cognitionHref(filters)}&page=${next}`} />
         </SearchPanel>
-        <AwaitingTakeaways stories={pending.stories} count={pending.count} />
+        <Suspense fallback={null}><DueReviewsPanel client={client} /></Suspense>
+        <Suspense fallback={null}><EvidenceAuditPanel client={client} role={role} /></Suspense>
+        <AwaitingTakeaways stories={pending.stories} count={pending.count} includeAll={param("audience") === "all"} />
       </div>
     );
   } else if (view === "stories" || "kind" in section) {
@@ -164,19 +193,31 @@ export default async function Dashboard({ searchParams }: {
         return null;
       })
       : null;
-    const feed = await listStories(client, { query, page, size: pageSize, kind, domainCodes });
+    // Papers hide records screened out as supplements or notices unless "Filtered out" is chosen.
+    const audienceParam = param("audience");
+    const audience = kind !== "paper" ? undefined
+      : audienceParam === "filtered" ? "filtered" : paperAudience.safeParse(audienceParam).data;
+    const feed = await listStories(client, {
+      query, page, size: pageSize, kind, domainCodes,
+      ...(kind === "paper" ? audience === "filtered" ? { excludedOnly: true } : { audience: audience ?? "any" } : {}),
+    });
     body = (
       <div className="panel-stack">
         {observed && <Suspense fallback={null}><ObservedTrends data={observed} days={trendDays} /></Suspense>}
-        <SearchPanel view={view} label={section.label} query={query} count={feed.count} filters={kind === "paper" ? (
+        <SearchPanel view={view} label={section.label} query={query} count={feed.count} filters={kind === "paper" ? <>
           <select className="filter-select" name="area" aria-label="Paper area" key={`area-${area}`} defaultValue={area ?? ""}>
             <option value="">All papers</option>
             <option value="ai">AI and computing</option>
             <option value="mind">Cognition and neuroscience</option>
           </select>
-        ) : undefined}>
+          <select className="filter-select" name="audience" aria-label="Study population" key={`audience-${audience}`} defaultValue={audience ?? ""}>
+            <option value="">All populations</option>
+            {paperAudience.options.map((value) => <option value={value} key={value}>{paperAudienceLabels[value]}</option>)}
+            <option value="filtered">Filtered out</option>
+          </select>
+        </> : undefined}>
           <StoryFeed stories={feed.stories} query={query} kind={kind} />
-          <Pagination page={page} count={feed.count} href={(next) => link({ area, page: String(next) })} />
+          <Pagination page={page} count={feed.count} href={(next) => link({ area, audience, page: String(next) })} />
         </SearchPanel>
       </div>
     );
@@ -197,13 +238,19 @@ export default async function Dashboard({ searchParams }: {
       </section>
     );
   } else {
-    const runs = await listRuns(client);
+    const [runs, feeds] = await Promise.all([listRuns(client), lastCompletedRuns(client)]);
     body = (
-      <section className="panel">
-        <div className="panel-heading"><h2>Recent runs</h2></div>
-        {runs.length ? runs.map((run) => <RunSummary key={run.id} run={run} />)
-          : <div className="empty"><Activity size={24} /><h3>No runs recorded</h3><p>Use Run Research Now on the Command Center to fetch PubMed and journal papers.</p></div>}
-      </section>
+      <div className="panel-stack">
+        <section className="panel">
+          <div className="panel-heading"><h2>Feed health</h2><span className="muted">Partial runs do not count as successful</span></div>
+          <LastCompletedRuns feeds={feeds} />
+        </section>
+        <section className="panel">
+          <div className="panel-heading"><h2>Recent runs</h2></div>
+          {runs.length ? runs.map((run) => <RunSummary key={run.id} run={run} />)
+            : <div className="empty"><Activity size={24} /><h3>No runs recorded</h3><p>Use Run Research Now on the Command Center to fetch PubMed and journal papers.</p></div>}
+        </section>
+      </div>
     );
   }
 

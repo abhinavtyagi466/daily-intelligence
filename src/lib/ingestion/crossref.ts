@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { storyInput, type StoryInput } from "../story-schema";
 import type { ResearchPaper } from "../stories";
+import type { NoticeKind, RecordFacts } from "./classify";
 
 export type DateWindow = { startDate: string; endDate: string; cursor?: string };
 export type SourcePage = { items: unknown[]; cursor?: string };
@@ -11,6 +12,8 @@ export type SourcePage = { items: unknown[]; cursor?: string };
 export interface SourceAdapter {
   readonly name: string;
   fetchUpdates(input: DateWindow): Promise<SourcePage>;
+  /** Reads what screening needs from a raw record. Throws when the record is unreadable (counted as invalid). */
+  inspect(record: unknown): RecordFacts;
   normalize(record: unknown): { story: StoryInput; paper: ResearchPaper };
 }
 
@@ -41,8 +44,9 @@ function configuredIssns() {
 const works = z.object({
   message: z.object({ items: z.array(z.unknown()).max(pageSize), "next-cursor": z.string().max(8192).optional() }),
 });
+const doiPattern = /^10\.\d{4,9}\/[^\s\u0000-\u001f]+$/i;
 const work = z.object({
-  DOI: z.string().max(512).regex(/^10\.\d{4,9}\/[^\s\u0000-\u001f]+$/i),
+  DOI: z.string().max(512).regex(doiPattern),
   title: z.array(z.string().max(10_000)).min(1),
   abstract: z.string().max(50_000).optional(),
   published: z.object({ "date-parts": z.array(z.array(z.number().int()).min(1).max(3)).min(1) }).optional(),
@@ -50,7 +54,15 @@ const work = z.object({
   ISSN: z.array(z.string()).optional(),
   author: z.array(z.object({ given: z.string().optional(), family: z.string().optional(), name: z.string().optional() })).optional(),
   type: z.literal("journal-article"),
+  "update-to": z.array(z.unknown()).max(50).optional(),
+  relation: z.record(z.string(), z.unknown()).optional(),
 });
+const update =z.object({ DOI: z.string().max(512).regex(doiPattern), type: z.string().max(100) });
+/** Crossref update types that make a record a notice about an earlier work. */
+const updateKinds: Record<string, NoticeKind> = {
+  correction: "correction", corrigendum: "correction", erratum: "correction", expression_of_concern: "correction",
+  retraction: "retraction", partial_retraction: "retraction", withdrawal: "retraction", removal: "retraction",
+};
 
 export function plainText(text: string) {
   return text.replace(/<[^>]+>/g, " ")
@@ -111,7 +123,8 @@ export const crossref: SourceAdapter = {
     url.searchParams.set("order", "desc");
     url.searchParams.set("rows", String(pageSize));
     url.searchParams.set("cursor", cursor);
-    url.searchParams.set("select", "DOI,title,abstract,published,URL,container-title,ISSN,author,type");
+    // update-to names the work a correction or retraction is about; relation marks supplements.
+    url.searchParams.set("select", "DOI,title,abstract,published,URL,container-title,ISSN,author,type,update-to,relation");
     const contact = process.env.CROSSREF_CONTACT_EMAIL;
     if (contact) url.searchParams.set("mailto", contact);
 
@@ -119,6 +132,27 @@ export const crossref: SourceAdapter = {
     const { message } = works.parse(await response.json());
     const next = message["next-cursor"];
     return { items: message.items, cursor: message.items.length === pageSize ? next : undefined };
+  },
+
+  inspect(record) {
+    const data = work.parse(record);
+    const doi = data.DOI.toLowerCase();
+    const updates = (data["update-to"] ?? []).flatMap((entry) => {
+      const parsed = update.safeParse(entry);
+      const kind = parsed.success ? updateKinds[parsed.data.type.toLowerCase().replaceAll("-", "_")] : undefined;
+      return parsed.success && kind ? [{ kind, target: { doi: parsed.data.DOI.toLowerCase() } }] : [];
+    });
+    const supplementOf = data.relation?.["is-supplement-to"];
+    return {
+      title: plainText(data.title[0]),
+      abstract: data.abstract ? plainText(data.abstract) : "",
+      publicationTypes: [data.type],
+      doi,
+      url: `https://doi.org/${doi.split("/").map(encodeURIComponent).join("/")}`,
+      supplementTo: Array.isArray(supplementOf) && supplementOf.length > 0,
+      updates,
+      noticesOnSelf: [],
+    };
   },
 
   normalize(record) {

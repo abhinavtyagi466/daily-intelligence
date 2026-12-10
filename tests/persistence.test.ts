@@ -421,7 +421,10 @@ test("workspace record deletion previews, checks freshness, and removes only the
     assert.equal((await remove("submitted_source", source.source_id)).status, "blocked");
     const before = await remove("story", id);
     assert.equal(before.status, "ready");
-    assert.deepEqual(before.dependents, { source_links: 1, paper_metadata: 0, domain_assignments: 2, story_connections: 0 });
+    assert.deepEqual(before.dependents, {
+      source_links: 1, paper_metadata: 0, domain_assignments: 2, story_connections: 0,
+      correction_notices: 0, independent_reviews: 0, focus_evidence_links: 0, learning_cards: 0, learning_attempts: 0,
+    });
     assert.equal((await db.query("select id from stories where id = $1", [id])).rows.length, 1);
     await assert.rejects(db.query("delete from stories where id = $1", [id]), /permission denied/);
     const secondCitationUrl = "https://example.org/second-citation";

@@ -5,6 +5,19 @@ export const readingPriority = z.object({
   story_id: z.uuid(), title: z.string(), priority: z.number().int(),
   label: z.string(), reason: z.string(),
 });
+export type ReadingPriority = z.output<typeof readingPriority>;
+
+/** Saved stories that match the pinned question's search terms, from the whole history. */
+export type QuestionMatches = {
+  search_terms: string;
+  matches: Story[];
+  /** Stories already linked as evidence; they have been weighed, so they are not suggested again. */
+  linked: readonly string[];
+};
+
+export const questionPriority = -1;
+const maxQuestionItems = 3;
+const maxItems = 5;
 
 function classify(story: Story) {
   const profile = story.ai_profile;
@@ -38,8 +51,21 @@ function classify(story: Story) {
   return { priority: 7, label: "Find corroboration", reason: "Find an original document or an independent source before relying on the claim." };
 }
 
-export function getReadingPriorities(stories: Story[]) {
-  const ranked = stories.map((story) => ({ story_id: story.id, title: story.title, ...classify(story) }))
+/**
+ * Up to five suggestions. With a pinned question, unlinked stories matching its search terms come first,
+ * labelled "For your question"; the source-based rules fill the rest, one per rule.
+ */
+export function getReadingPriorities(stories: Story[], question?: QuestionMatches | null): ReadingPriority[] {
+  const linked = new Set(question?.linked);
+  const forQuestion = (question?.matches ?? []).filter(({ id }) => !linked.has(id)).slice(0, maxQuestionItems)
+    .map((story) => ({
+      story_id: story.id, title: story.title, priority: questionPriority, label: "For your question",
+      reason: `Matches "${question!.search_terms}". Decide whether it supports or conflicts with your answer.`,
+    }));
+  const taken = new Set(forQuestion.map(({ story_id }) => story_id));
+  const ranked = stories.filter(({ id }) => !taken.has(id))
+    .map((story) => ({ story_id: story.id, title: story.title, ...classify(story) }))
     .sort((a, b) => a.priority - b.priority);
-  return ranked.filter(({ priority }, index) => index === 0 || ranked[index - 1].priority !== priority).slice(0, 5);
+  const byRule = ranked.filter(({ priority }, index) => index === 0 || ranked[index - 1].priority !== priority);
+  return [...forQuestion, ...byRule].slice(0, maxItems);
 }

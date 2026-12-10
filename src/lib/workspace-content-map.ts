@@ -17,6 +17,13 @@ const dashboardPages = {
     write_tools: ["save_ai_update", "save_startup", "save_cognition_insight", "run_neuro_ingestion"],
     workflow: "Save sourced updates in their categories. The Command Center calculates all counts, charts and reading priorities from saved content.",
   },
+  focus: {
+    path: "/?view=focus",
+    sections: ["Pinned question", "Current answer", "Next test", "Search terms", "Supporting evidence", "Conflicting evidence", "Answer history"],
+    read_tools: ["get_research_focus", "search_intelligence", "get_story"],
+    write_tools: ["link_focus_evidence", "save_research_focus"],
+    workflow: "Start each run with get_research_focus. Search saved stories with its search terms for evidence on both sides and link each with link_focus_evidence and a one-line note. Change the owner's answer only with save_research_focus, a reason grounded in a saved story and its story_id; say plainly when nothing changed. Saved stories matching the search terms lead the Command Center reading priorities.",
+  },
   trends: {
     path: "/?view=trends",
     sections: ["Trends in tracked coverage", "AI trend cards", "Topics", "Implications", "What to watch next", "Sources"],
@@ -40,10 +47,10 @@ const dashboardPages = {
   },
   cognition: {
     path: "/?view=cognition",
-    sections: ["Domain tabs", "Insight cards", "Finding", "Evidence badge (design, sample, peer review, strength, replication)", "How to read people with this", "Observable cues", "Caveats", "Research awaiting a takeaway", "Learning mode"],
-    read_tools: ["list_cognition_insights", "get_cognition_digest", "search_intelligence", "get_story"],
-    write_tools: ["save_cognition_insight", "run_neuro_ingestion"],
-    workflow: "Run run_neuro_ingestion to fetch new PubMed and journal papers. Read papers awaiting a takeaway with list_cognition_insights(pending=true), then save_cognition_insight reusing the paper's DOI canonical_url so the paper becomes an insight. Rate evidence honestly: single or unreplicated studies are weak. Takeaways must stay within what the study shows.",
+    sections: ["Domain tabs", "Insight cards", "Finding", "Evidence badge (design, sample, peer review, strength, replication)", "How to read people with this", "Observable cues", "Caveats", "Research awaiting a takeaway", "Learning mode (answer first, then recall after 1, 3, 7 and 21 days)", "Due for recall today", "Evidence audit"],
+    read_tools: ["list_cognition_insights", "get_cognition_digest", "list_insights_for_review", "search_intelligence", "get_story"],
+    write_tools: ["save_cognition_insight", "run_neuro_ingestion", "submit_insight_review"],
+    workflow: "Run run_neuro_ingestion to fetch new PubMed and journal papers. Read papers awaiting a takeaway with list_cognition_insights(pending=true), then save_cognition_insight reusing the paper's DOI canonical_url so the paper becomes an insight. Rate evidence honestly: single or unreplicated studies are weak. Takeaways must stay within what the study shows. Weekly evidence audit: call list_insights_for_review, grade each insight blind from its abstract, then submit_insight_review. Learning progress is private to each dashboard user and has no MCP tool.",
   },
   papers: {
     path: "/?view=papers",
