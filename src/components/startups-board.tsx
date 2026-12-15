@@ -1,6 +1,7 @@
 import { HandCoins } from "lucide-react";
 import Link from "next/link";
 import { fundingRoundLabels, type Story } from "@/lib/story-schema";
+import { MobileDetails } from "./mobile-layout";
 import { EmptyFeed, formatUsd, indianDate, storyDate } from "./research-feed";
 
 type StartupStory = Story & { ai_profile: Extract<NonNullable<Story["ai_profile"]>, { kind: "startup" }> };
@@ -58,6 +59,7 @@ export function StartupCards({ stories, query }: { stories: Story[]; query?: str
               <strong className="funding-amount">{formatUsd(funding.amount_usd)}</strong>
             </div>
             <p>{story.summary}</p>
+            <MobileDetails label="Product, customers and backers">
             <dl className="startup-facts">
               <div><dt>Idea</dt><dd>{startup.idea}</dd></div>
               <div><dt>Product</dt><dd>{startup.product}</dd></div>
@@ -83,6 +85,7 @@ export function StartupCards({ stories, query }: { stories: Story[]; query?: str
                 {funding.total_raised_usd ? `Total raised ${formatUsd(funding.total_raised_usd)}.` : ""}
               </p>
             ) : null}
+            </MobileDetails>
             <div className="feed-bottom">
               <span>{storyDate(story)}</span>
               {startup.website && <a href={startup.website} target="_blank" rel="noreferrer">Website</a>}

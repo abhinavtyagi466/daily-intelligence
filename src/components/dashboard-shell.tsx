@@ -1,4 +1,4 @@
-import { Activity, BookOpen, Brain, ChartNoAxesCombined, ClipboardList, Cpu, Database, HandCoins, LayoutDashboard, LogOut, Radar, Target, TrendingUp } from "lucide-react";
+import { Activity, BookOpen, Brain, ChartNoAxesCombined, ClipboardList, Cpu, Database, HandCoins, LayoutDashboard, LogOut, Radar, Search, Target, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import { signOut } from "@/app/actions";
 import type { View } from "@/lib/views";
@@ -46,9 +46,13 @@ export function DashboardShell({ selected, children }: { selected: View; childre
       </aside>
       <div className="workspace">
         <header className="topbar">
+          <Link href="/" className="mobile-brand brand-mark" aria-label="Intelligence OS home"><Radar size={18} aria-hidden="true" /></Link>
           <span className="topbar-page">{sections.find(({ id }) => id === selected)?.label}</span>
-          <Brand className="mobile-brand" />
-          <div className="topbar-actions"><span className="time-zone">Asia/Kolkata</span><ThemeToggle /></div>
+          <div className="topbar-actions">
+            <span className="time-zone">Asia/Kolkata</span>
+            <Link href="/?view=stories" className="mobile-search" aria-label="Search all updates"><Search size={20} aria-hidden="true" /></Link>
+            <ThemeToggle />
+          </div>
         </header>
         <main className="content">{children}</main>
       </div>

@@ -62,13 +62,16 @@ export function DashboardOverview({ client, days, role }: { client: SupabaseClie
   );
 }
 
+/** Names short enough for five columns on a phone. */
+const shortLabels = { trend: "Trends", technology: "Tech", startup: "Startups", cognition: "Mind", paper: "Papers" };
+
 async function OverviewMetrics({ data }: { data: ReturnType<typeof getAIWorkspaceSnapshot> }) {
   const snapshot = await data;
   return (
     <div className="metric-grid ai-metric-grid">
       {sections.filter((section) => "kind" in section).map(({ label, href, kind, icon: Icon }) => (
         <Link className={kind === "cognition" ? "metric metric-link metric-mind" : "metric metric-link"} href={href} key={kind}>
-          <div className="metric-label"><span>{label}</span><Icon size={18} /></div>
+          <div className="metric-label"><span className="label-full">{label}</span><span className="label-short">{shortLabels[kind]}</span><Icon size={18} /></div>
           <strong>{(snapshot.counts[kind] ?? 0).toLocaleString("en-IN")}</strong>
         </Link>
       ))}
