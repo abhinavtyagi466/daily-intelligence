@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 /**
  * An in-memory Postgres with every migration applied, as `supabase db push` would.
@@ -37,4 +38,42 @@ export async function createTestDatabase() {
     try { return await run(); } finally { await db.exec("reset role; reset request.jwt.claim.sub"); }
   }
   return { db, member, reader, nonMember, asService, asUser };
+}
+
+/**
+ * The slice of the Supabase client the runner uses, answered by PGlite: `rpc` with named arguments and the
+ * direct update that closes a broken run. `broken` lists functions to answer as if they did not exist.
+ */
+export function rpcClient(db: PGlite, broken: string[] = []) {
+  return {
+    from(table: string) {
+      let values: Record<string, unknown> = {};
+      const filters: [string, unknown][] = [];
+      const query = {
+        update(next: Record<string, unknown>) { values = next; return query; },
+        eq(column: string, value: unknown) { filters.push([column, value]); return query; },
+        async then(resolve: (result: { error: unknown }) => void) {
+          const columns = Object.keys(values);
+          await db.query(`update public.${table} set ${columns.map((name, index) => `${name} = $${index + 1}`).join(", ")}
+            where ${filters.map(([name], index) => `${name} = $${columns.length + index + 1}`).join(" and ")}`,
+          [...columns.map((name) => Array.isArray(values[name]) ? JSON.stringify(values[name]) : values[name]), ...filters.map(([, value]) => value)]);
+          resolve({ error: null });
+        },
+      };
+      return query;
+    },
+    async rpc(name: string, args: Record<string, unknown>) {
+      if (broken.includes(name)) return { data: null, error: { code: "PGRST202", message: "Function not found" } };
+      const keys = Object.keys(args);
+      try {
+        const { rows } = await db.query<{ data: unknown }>(
+          `select public.${name}(${keys.map((key, index) => `${key} => $${index + 1}`).join(", ")}) as data`,
+          keys.map((key) => args[key]),
+        );
+        return { data: rows[0]?.data ?? null, error: null };
+      } catch (error) {
+        return { data: null, error: { code: (error as { code?: string }).code ?? "", message: String(error) } };
+      }
+    },
+  } as unknown as SupabaseClient;
 }

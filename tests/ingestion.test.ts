@@ -1,41 +1,22 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { PGlite } from "@electric-sql/pglite";
+import { createClient } from "@supabase/supabase-js";
 import { crossref, type SourceAdapter } from "../src/lib/ingestion/crossref";
 import { pubmed } from "../src/lib/ingestion/pubmed";
 import { runIngestion } from "../src/lib/ingestion/run";
 import { runView } from "../src/lib/story-schema";
 import { listStories } from "../src/lib/stories";
-import { createTestDatabase } from "./helpers/db";
+import { createTestDatabase, rpcClient } from "./helpers/db";
 
 let env: Awaited<ReturnType<typeof createTestDatabase>>;
 before(async () => { env = await createTestDatabase(); });
 after(() => env.db.close());
 
-/** The slice of the Supabase client the runner uses, answered by PGlite: `rpc` with named arguments. */
-function rpcClient(db: PGlite) {
-  return {
-    async rpc(name: string, args: Record<string, unknown>) {
-      const keys = Object.keys(args);
-      try {
-        const { rows } = await db.query<{ data: unknown }>(
-          `select public.${name}(${keys.map((key, index) => `${key} => $${index + 1}`).join(", ")}) as data`,
-          keys.map((key) => args[key]),
-        );
-        return { data: rows[0]?.data ?? null, error: null };
-      } catch (error) {
-        return { data: null, error: { code: (error as { code?: string }).code ?? "", message: String(error) } };
-      }
-    },
-  } as unknown as SupabaseClient;
-}
-
 /** A feed that serves fixed pages instead of calling the network. */
 function serving(adapter: SourceAdapter, ...pages: unknown[][]): SourceAdapter {
   let page = 0;
   return {
-    name: adapter.name, inspect: adapter.inspect, normalize: adapter.normalize,
+    name: adapter.name, query: () => "fixture", inspect: adapter.inspect, normalize: adapter.normalize,
     async fetchUpdates() {
       const items = pages[page++] ?? [];
       return { items, cursor: page < pages.length ? String(page) : undefined };
@@ -44,7 +25,7 @@ function serving(adapter: SourceAdapter, ...pages: unknown[][]): SourceAdapter {
 }
 
 function ingest(adapter: SourceAdapter) {
-  return env.asService(() => runIngestion(rpcClient(env.db), adapter, "test:ingestion", { days: 30, pages: 3 }));
+  return env.asService(() => runIngestion(rpcClient(env.db), adapter, "test:ingestion", { days: 30 }));
 }
 
 async function runRow(id: string) {

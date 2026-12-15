@@ -3,10 +3,13 @@ import "server-only";
 import { z } from "zod";
 import { storyInput } from "../story-schema";
 import type { NoticeKind, RecordFacts } from "./classify";
-import { fetchWithRetry, plainText, summarize, type SourceAdapter } from "./crossref";
+import { plainText, summarize, type SourceAdapter } from "./crossref";
+import { FeedError, fetchWithRetry } from "./fetch";
 
 const eutils = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils";
-const pageSize = 20;
+const pageSize = 50;
+/** The most IDs one E-utilities search can list. */
+const searchLimit = 9_999;
 
 /**
  * Recent human studies on how people perceive, feel, judge and read each other. Matches titles
@@ -29,7 +32,7 @@ export const defaultPubmedQuery = `(${topics.map((term) => `${term}[ti]`).join("
   excluded.map((term) => `${term}[ti]`).join(" OR ")}) AND hasabstract AND english[la]`;
 
 const searchResult = z.object({
-  esearchresult: z.object({ count: z.coerce.number().int().nonnegative(), idlist: z.array(z.string().regex(/^\d+$/)).max(pageSize) }),
+  esearchresult: z.object({ count: z.coerce.number().int().nonnegative(), idlist: z.array(z.string().regex(/^\d+$/)).max(searchLimit) }),
 });
 
 const article = z.object({
@@ -136,27 +139,40 @@ const pubmedDate = (value: string) => value.replaceAll("-", "/");
 export const pubmed: SourceAdapter = {
   name: "PubMed",
 
-  async fetchUpdates({ startDate, endDate, cursor = "0" }) {
-    const start = Number(cursor) || 0;
+  query: () => process.env.PUBMED_QUERY?.trim() || defaultPubmedQuery,
+
+  /**
+   * Lists every matching ID in the window, then fetches the next page after the last ID read. Continuing
+   * from an ID rather than a position means records added or removed meanwhile cannot shift the page.
+   */
+  async fetchUpdates({ startDate, endDate, cursor = "0", deadline }) {
     const search = apiUrl("esearch.fcgi");
-    search.searchParams.set("term", process.env.PUBMED_QUERY?.trim() || defaultPubmedQuery);
+    search.searchParams.set("term", pubmed.query());
     search.searchParams.set("retmode", "json");
-    search.searchParams.set("retmax", String(pageSize));
-    search.searchParams.set("retstart", String(start));
-    search.searchParams.set("sort", "pub_date");
+    search.searchParams.set("retmax", String(searchLimit));
     search.searchParams.set("datetype", "edat");
     search.searchParams.set("mindate", pubmedDate(startDate));
     search.searchParams.set("maxdate", pubmedDate(endDate));
-    const { esearchresult: { count, idlist } } = searchResult.parse(await (await fetchWithRetry(search, "PubMed")).json());
-    if (!idlist.length) return { items: [] };
+    const found = searchResult.safeParse(await (await fetchWithRetry(search, "PubMed", { deadline })).json().catch(() => null));
+    if (!found.success) throw new FeedError("PubMed returned an unreadable search response");
+    const { count, idlist } = found.data.esearchresult;
+    if (count > idlist.length) throw new FeedError(`PubMed matched ${count} records but listed ${idlist.length}. Narrow the query`);
+    const waiting = idlist.filter((id) => Number(id) > Number(cursor)).sort((a, b) => Number(a) - Number(b));
+    const ids = waiting.slice(0, pageSize);
+    if (!ids.length) return { items: [], total: count };
 
     const details = apiUrl("efetch.fcgi");
-    details.searchParams.set("id", idlist.join(","));
+    details.searchParams.set("id", ids.join(","));
     details.searchParams.set("retmode", "xml");
-    const xml = await (await fetchWithRetry(details, "PubMed", "application/xml")).text();
+    const xml = await (await fetchWithRetry(details, "PubMed", { accept: "application/xml", deadline })).text().catch(() => "");
     const items = [...xml.matchAll(/<PubmedArticle>([\s\S]*?)<\/PubmedArticle>/g)].map(([, entry]) => parsePubmedArticle(entry));
-    const next = start + idlist.length;
-    return { items, cursor: next < count ? String(next) : undefined };
+    // An empty answer for IDs PubMed just listed is an outage, not a page without articles.
+    if (!items.length) throw new FeedError("PubMed returned no article details");
+    const returned = new Set(items.map(({ pmid }) => pmid));
+    return {
+      items, missing: items.length < ids.length ? ids.filter((id) => !returned.has(id)) : [], total: count,
+      cursor: waiting.length > ids.length ? ids.at(-1) : undefined,
+    };
   },
 
   inspect(record) {

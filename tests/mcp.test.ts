@@ -226,7 +226,7 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
       assert.match(url.searchParams.get("filter") ?? "", /issn:2397-3374,.*issn:0028-3932/);
       return Response.json({ message: { items: [
         { DOI: "10.1234/example", title: ["Indexed paper"], type: "journal-article", ISSN: ["0028-3932"] },
-      ] } });
+      ], "total-results": 1 } });
     }
     if (url.hostname === "eutils.ncbi.nlm.nih.gov" && path.endsWith("/esearch.fcgi")) {
       assert.match(url.searchParams.get("term") ?? "", /"social cognition"\[ti\]/);
@@ -265,10 +265,11 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
       current: { from: "2026-01-01", through: "2026-01-14", stories: 1 },
       previous: { from: "2025-12-18", through: "2025-12-31", stories: 0 }, patterns: [],
     });
-    if (path.endsWith("/start_source_ingestion")) {
+    if (path.endsWith("/begin_source_ingestion")) {
       startedSources.push((await body()).p_source);
-      return Response.json(storyId);
+      return Response.json({ run_id: storyId, window_start: "2026-01-01", window_end: "2026-01-02", cursor: null, matches_read: 0, stalled_runs: 0 });
     }
+    if (path.endsWith("/report_ingestion_progress")) return Response.json(true);
     if (path.endsWith("/finish_source_ingestion")) {
       const args = await body();
       assert.equal(args.p_id, storyId);
@@ -434,7 +435,7 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
 
   assert.deepEqual((await authorized.callTool({ name: "list_workspace_sources", arguments: {} })).structuredContent, { sources: [source] });
   const crossrefRun = await authorized.callTool({ name: "run_crossref_ingestion", arguments: {} });
-  const screened = { filtered: 0, invalid: 0, save_failed: 0, noticed: 0 };
+  const screened = { more: false, filtered: 0, invalid: 0, save_failed: 0, noticed: 0 };
   assert.deepEqual(crossrefRun.structuredContent, { runs: [{ status: "completed", source: "Crossref", created: 1, id: storyId, ...screened }] });
   const neuroRun = await authorized.callTool({ name: "run_neuro_ingestion", arguments: {} });
   assert.deepEqual(neuroRun.structuredContent, { runs: [

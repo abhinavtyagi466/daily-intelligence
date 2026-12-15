@@ -1,16 +1,33 @@
 import "server-only";
 
-import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { storyInput, type StoryInput } from "../story-schema";
 import type { ResearchPaper } from "../stories";
 import type { NoticeKind, RecordFacts } from "./classify";
+import { FeedError, fetchWithRetry } from "./fetch";
 
-export type DateWindow = { startDate: string; endDate: string; cursor?: string };
-export type SourcePage = { items: unknown[]; cursor?: string };
+export type DateWindow = {
+  /** Inclusive UTC dates. The window must be in the past so its contents do not change while it is read. */
+  startDate: string; endDate: string;
+  /** Where the previous page stopped, possibly in an earlier run. */
+  cursor?: string;
+  /** Epoch milliseconds after which no request may start. */
+  deadline?: number;
+};
+export type SourcePage = {
+  items: unknown[];
+  /** Identifiers the feed listed but did not return, reported as unreadable. */
+  missing?: string[];
+  /** Start of the next page; absent once the window is fully read. */
+  cursor?: string;
+  /** Matches in the whole window, when this page learned it. */
+  total?: number;
+};
 
 export interface SourceAdapter {
   readonly name: string;
+  /** Everything that decides which records match. Changing it starts a new sweep. */
+  query(): string;
   fetchUpdates(input: DateWindow): Promise<SourcePage>;
   /** Reads what screening needs from a raw record. Throws when the record is unreadable (counted as invalid). */
   inspect(record: unknown): RecordFacts;
@@ -33,7 +50,10 @@ export const crossrefJournals: { issn: string; name: string; domain: Domain }[] 
 ];
 
 const worksEndpoint = "https://api.crossref.org/works";
-const pageSize = 10;
+/** Days per request, and the most records one request may return before the slice is shortened. */
+const sliceDays = 7;
+const pageSize = 200;
+const largestPage = 1_000;
 const issnPattern = /^\d{4}-\d{3}[\dX]$/i;
 
 function configuredIssns() {
@@ -42,7 +62,7 @@ function configuredIssns() {
 }
 
 const works = z.object({
-  message: z.object({ items: z.array(z.unknown()).max(pageSize), "next-cursor": z.string().max(8192).optional() }),
+  message: z.object({ items: z.array(z.unknown()).max(largestPage), "total-results": z.number().int().nonnegative() }),
 });
 const doiPattern = /^10\.\d{4,9}\/[^\s\u0000-\u001f]+$/i;
 const work = z.object({
@@ -76,6 +96,11 @@ export function plainText(text: string) {
     .replace(/\s+/g, " ").trim();
 }
 
+/** Adds whole days to an ISO calendar date. */
+function addDays(day: string, days: number) {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
 /** Trims an abstract to the story summary limit at a sentence or word boundary. */
 export function summarize(text: string, max = 4000) {
   const clean = text.replace(/^(abstract|summary)[:\s]+/i, "").trim();
@@ -93,45 +118,46 @@ function publicationDate(parts: number[] | undefined) {
   return date.getUTCMonth() === month - 1 ? date.toISOString() : undefined;
 }
 
-export async function fetchWithRetry(url: URL, label: string, accept = "application/json") {
-  const request = () => fetch(url, {
-    cache: "no-store", redirect: "error", headers: { Accept: accept },
-    signal: AbortSignal.timeout(8_000),
-  });
-  let response = await request().catch(() => null);
-  if (!response || response.status === 429 || response.status >= 500) {
-    const retryAfter = response?.headers.get("Retry-After");
-    const seconds = retryAfter ? Number(retryAfter) : 1;
-    if (!Number.isFinite(seconds) || seconds > 3) throw new Error(`${label} asked to retry later`);
-    await response?.body?.cancel();
-    await delay(Math.max(seconds, 1) * 1000);
-    response = await request();
-  }
-  if (!response.ok) throw new Error(`${label} returned HTTP ${response.status}`);
-  return response;
-}
-
 export const crossref: SourceAdapter = {
   name: "Crossref",
 
-  async fetchUpdates({ startDate, endDate, cursor = "*" }) {
-    const url = new URL(worksEndpoint);
-    const journals = configuredIssns().map((issn) => `issn:${issn}`).join(",");
-    url.searchParams.set("filter", `${journals},type:journal-article,from-pub-date:${startDate},until-pub-date:${endDate}`);
-    // Crossref rejects publication-date sorting with cursors; the date filter keeps results recent.
-    url.searchParams.set("sort", "indexed");
-    url.searchParams.set("order", "desc");
-    url.searchParams.set("rows", String(pageSize));
-    url.searchParams.set("cursor", cursor);
-    // update-to names the work a correction or retraction is about; relation marks supplements.
-    url.searchParams.set("select", "DOI,title,abstract,published,URL,container-title,ISSN,author,type,update-to,relation");
-    const contact = process.env.CROSSREF_CONTACT_EMAIL;
-    if (contact) url.searchParams.set("mailto", contact);
+  query: () => configuredIssns().join(","),
 
-    const response = await fetchWithRetry(url, "Crossref");
-    const { message } = works.parse(await response.json());
-    const next = message["next-cursor"];
-    return { items: message.items, cursor: message.items.length === pageSize ? next : undefined };
+  /**
+   * Reads the window in slices of whole days by the date Crossref first registered each DOI, which never
+   * changes. Crossref's own paging cursor expires after minutes, and offsets can shift between records
+   * registered in the same second, so each slice is fetched whole and the next day is the cursor.
+   */
+  async fetchUpdates({ startDate, endDate, cursor, deadline }) {
+    const from = cursor ?? startDate;
+    const request = async (until: string, rows: number) => {
+      const url = new URL(worksEndpoint);
+      const journals = configuredIssns().map((issn) => `issn:${issn}`).join(",");
+      // The publication filter leaves out back issues a publisher registers years later.
+      const published = addDays(startDate, -365);
+      url.searchParams.set("filter", `${journals},type:journal-article,from-created-date:${rows ? from : startDate},until-created-date:${until},from-pub-date:${published}`);
+      url.searchParams.set("rows", String(rows));
+      // update-to names the work a correction or retraction is about; relation marks supplements.
+      if (rows) url.searchParams.set("select", "DOI,title,abstract,published,URL,container-title,ISSN,author,type,update-to,relation");
+      const contact = process.env.CROSSREF_CONTACT_EMAIL;
+      if (contact) url.searchParams.set("mailto", contact);
+      const parsed = works.safeParse(await (await fetchWithRetry(url, "Crossref", { deadline })).json().catch(() => null));
+      if (!parsed.success) throw new FeedError("Crossref returned an unreadable response");
+      return parsed.data.message;
+    };
+
+    const total = cursor ? undefined : (await request(endDate, 0))["total-results"];
+    if (total === 0) return { items: [], total };
+    for (let days = sliceDays; ; days = Math.floor(days / 2)) {
+      const last = addDays(from, days - 1);
+      const until = last < endDate ? last : endDate;
+      const message = await request(until, days === 1 ? largestPage : pageSize);
+      if (message["total-results"] > message.items.length) {
+        if (days > 1) continue;
+        throw new FeedError(`Crossref has more than ${largestPage} records on ${from}. Follow fewer journals`);
+      }
+      return { items: message.items, total, cursor: until < endDate ? addDays(until, 1) : undefined };
+    }
   },
 
   inspect(record) {

@@ -6,7 +6,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { cognitionDigest, cognitionDigestInput, getCognitionDigest } from "../cognition";
-import { ingestCrossref, ingestNeuroResearch } from "../ingestion/run";
+import { ingestAllFeeds, ingestFeed } from "../ingestion/run";
 import { patternInput, patternReport, storyConnectionInput, storyConnectionSaved } from "../pattern-schema";
 import { getAIPatterns, saveStoryConnection, StoryConnectionError } from "../patterns";
 import { getSystemStatus, searchIntelligence } from "../research";
@@ -199,8 +199,9 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
   const ingestionOutput = z.object({
     runs: z.array(z.object({
       source: z.string(),
-      status: z.enum(["busy", "completed", "partial", "failed"]),
+      status: z.enum(["busy", "unavailable", "completed", "partial", "failed"]),
       id: z.uuid().optional(), created: z.number().int().nonnegative().optional(),
+      more: z.boolean().optional().describe("True when matches remain; the next run continues from the saved position."),
       filtered: z.number().int().nonnegative().optional().describe("Records screened out as not research; not errors."),
       invalid: z.number().int().nonnegative().optional(),
       save_failed: z.number().int().nonnegative().optional(),
@@ -371,7 +372,7 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
     outputSchema: ingestionOutput,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     _meta: writeSecurity,
-  }, () => authorized(writeScope, async (_, actor) => result({ runs: await ingestNeuroResearch(actor) })));
+  }, () => authorized(writeScope, async (_, actor) => result({ runs: await ingestAllFeeds(actor) })));
   server.registerTool("run_crossref_ingestion", {
     title: "Run Crossref journal ingestion",
     description: "Fetch new articles from the followed Crossref journals only, screened like run_neuro_ingestion, and record the run in System Health. Returns busy for an existing in-progress run. Prefer run_neuro_ingestion to fetch every research feed.",
@@ -379,7 +380,7 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
     outputSchema: ingestionOutput,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     _meta: writeSecurity,
-  }, () => authorized(writeScope, async (_, actor) => result({ runs: [await ingestCrossref(actor)] })));
+  }, () => authorized(writeScope, async (_, actor) => result({ runs: [await ingestFeed("crossref", actor)] })));
   server.registerTool("get_daily_briefing", {
     title: "Get the latest briefing",
     description: "Group saved trends, technologies, funded startups, cognition insights and papers over the requested calendar days in Asia/Kolkata. The briefing uses published dates when present and saved dates otherwise.",
