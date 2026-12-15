@@ -16,6 +16,7 @@ Use `.env.local` for local development and encrypted Vercel variables for deploy
 | `MCP_CLAUDE_OAUTH_ISSUER`, `MCP_CLAUDE_OAUTH_JWKS_URL` | Optional issuer and JWKS pair when the Claude resource uses a separate issuer |
 | `MCP_OAUTH_ALLOWED_SUBJECTS` | Comma-separated permitted OAuth `sub` values |
 | `MCP_ALLOWED_ORIGINS` | Optional additional HTTP Origin values accepted from trusted clients |
+| `CRON_SECRET` | Protects the daily ingestion endpoints. At least 32 random characters; Vercel sends it with scheduled requests |
 | `CROSSREF_CONTACT_EMAIL` | Optional contact for the Crossref polite pool |
 | `CROSSREF_ISSNS` | Optional comma-separated journal ISSNs to follow instead of the built-in psychology, neuroscience and AI list |
 | `NCBI_API_KEY` | Optional NCBI key for higher PubMed rate limits |

@@ -257,7 +257,8 @@ test("stateless MCP advertises scoped tools and denies unauthorized calls and or
       assert.equal(input.p_revision, "a".repeat(64));
       return Response.json({ status: "deleted", title: story.title, dependents: { source_links: 1 } });
     }
-    if (path.endsWith("/ingestion_runs")) return Response.json([run]);
+    if (path.endsWith("/ingestion_sweeps")) return Response.json([]);
+    if (path.endsWith("/ingestion_runs")) return Response.json([{ ...run, heartbeat_at: time }]);
     if (path.endsWith("/get_ai_workspace_snapshot")) return Response.json({ counts: { paper: 1 }, sectors: [], cognition_domains: [] });
     if (path.endsWith("/get_research_focus")) return Response.json(null);
     if (path.endsWith("/get_workspace_analytics")) return Response.json({ daily: [{ date: "2026-01-01", count: 1 }], domains: [{ ...domain, count: 1 }] });

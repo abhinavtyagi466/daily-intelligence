@@ -470,6 +470,11 @@ h1 { font-size: clamp(1.9rem, 3.6vw, 2.6rem); font-weight: 725; letter-spacing: 
   .focus-columns { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* Ingestion alerts and reading progress */
+.feed-alerts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .4rem .7rem; padding: .8rem 1.1rem; border-color: var(--warn); font-size: .92rem; }
+.feed-alerts > svg { flex: none; margin-top: .15rem; color: var(--warn); }
+.feed-alerts ul { flex: 1 1 12rem; display: grid; gap: .3rem; min-width: 0; }
+
 /* Ingestion quality (screened runs, audience labels, correction notices) */
 .run-reasons { color: var(--muted); overflow-wrap: anywhere; }
 .last-completed > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1rem; padding: .85rem 1.1rem; font-size: .9rem; }

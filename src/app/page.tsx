@@ -6,12 +6,14 @@ import { DashboardShell, sections, type View } from "@/components/dashboard-shel
 import { RunResearchButton } from "@/components/dashboard-controls";
 import { DashboardOverview } from "@/components/dashboard-overview";
 import { EvidenceAuditPanel } from "@/components/evidence-audit";
+import { FeedAlertList, FeedWindows } from "@/components/feed-health";
 import { FocusView } from "@/components/focus-panel";
 import { DueReviewsPanel } from "@/components/learning-review";
 import { ObservedTrends, PatternExplorer } from "@/components/patterns";
 import { LastCompletedRuns, localTime, RunSummary, StoryFeed } from "@/components/research-feed";
 import { StartupCards, TopRaises } from "@/components/startups-board";
 import { Button } from "@/components/ui/button";
+import { getFeedHealth } from "@/lib/ingestion/health";
 import { patternFocus } from "@/lib/pattern-schema";
 import { getLearningCards, getLearningOverview, listDueStories } from "@/lib/learning";
 import { getAIPatterns } from "@/lib/patterns";
@@ -238,13 +240,20 @@ export default async function Dashboard({ searchParams }: {
       </section>
     );
   } else {
-    const [runs, feeds] = await Promise.all([listRuns(client), lastCompletedRuns(client)]);
+    const [runs, feeds, health] = await Promise.all([listRuns(client), lastCompletedRuns(client), getFeedHealth(client)]);
     body = (
       <div className="panel-stack">
+        <FeedAlertList alerts={health.alerts} />
         <section className="panel">
           <div className="panel-heading"><h2>Feed health</h2><span className="muted">Partial runs do not count as successful</span></div>
           <LastCompletedRuns feeds={feeds} />
         </section>
+        {health.feeds.some(({ window }) => window) && (
+          <section className="panel">
+            <div className="panel-heading"><h2>Reading progress</h2><span className="muted">By date window</span></div>
+            <FeedWindows feeds={health.feeds} />
+          </section>
+        )}
         <section className="panel">
           <div className="panel-heading"><h2>Recent runs</h2></div>
           {runs.length ? runs.map((run) => <RunSummary key={run.id} run={run} />)

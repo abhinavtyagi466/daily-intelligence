@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    { "path": "/api/cron/ingest/pubmed", "schedule": "0 1 * * *" },
+    { "path": "/api/cron/ingest/crossref", "schedule": "0 1 * * *" }
+  ]
+}

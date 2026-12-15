@@ -1,11 +1,30 @@
 # Ingestion pipeline
 
-**Run Research Now** (Command Center or Human Cognition) and the MCP tool `run_neuro_ingestion` fetch two feeds, each recorded as its own run in System Health:
+A daily schedule, **Run Research Now** (Command Center or Human Cognition) and the MCP tool `run_neuro_ingestion` read two feeds, each as its own independent run in System Health:
 
-- **PubMed** (`src/lib/ingestion/pubmed.ts`). Searches articles added in the last 30 days whose titles match social cognition, emotion and face perception, nonverbal cues, empathy and theory of mind, deception and trust, first impressions, persuasion and related topics. It excludes clinical, animal and machine-learning work. The search is title-based because new articles are not MeSH-indexed for months. Fetches up to two pages of 20 through NCBI E-utilities and keeps the abstract. Override the query with `PUBMED_QUERY`. [E-utilities](https://www.ncbi.nlm.nih.gov/books/NBK25501/)
-- **Crossref** (`src/lib/ingestion/crossref.ts`). Follows Nature Human Behaviour, Psychological Science, Cognition, Emotion, JPSP, Trends in Cognitive Sciences, Neuropsychologia, Social Cognitive and Affective Neuroscience, and TACL for AI. Fetches up to three pages of ten from the last 60 days and uses the abstract when the publisher shares one. Override the journals with `CROSSREF_ISSNS`. [Crossref REST API tips](https://www.crossref.org/documentation/retrieve-metadata/rest-api/tips-for-using-the-crossref-rest-api/)
+- **PubMed** (`src/lib/ingestion/pubmed.ts`). Searches articles added in the last 30 days whose titles match social cognition, emotion and face perception, nonverbal cues, empathy and theory of mind, deception and trust, first impressions, persuasion and related topics. It excludes clinical, animal and machine-learning work. The search is title-based because new articles are not MeSH-indexed for months. Reads every match through NCBI E-utilities, 50 at a time, and keeps the abstract. Override the query with `PUBMED_QUERY`. [E-utilities](https://www.ncbi.nlm.nih.gov/books/NBK25501/)
+- **Crossref** (`src/lib/ingestion/crossref.ts`). Follows Nature Human Behaviour, Psychological Science, Cognition, Emotion, JPSP, Trends in Cognitive Sciences, Neuropsychologia, Social Cognitive and Affective Neuroscience, and TACL for AI. Reads every article registered in the last 60 days, a week at a time, and uses the abstract when the publisher shares one. Override the journals with `CROSSREF_ISSNS`. [Crossref REST API tips](https://www.crossref.org/documentation/retrieve-metadata/rest-api/tips-for-using-the-crossref-rest-api/)
 
 Each paper is saved under its DOI link with psychology, neuroscience or AI domains, so it appears in Research Papers and in **Human Cognition → New research awaiting a takeaway**. The research agent then reads pending papers (`list_cognition_insights` with `pending: true`) and saves an insight on the same DOI, which turns the paper into a cognition entry.
+
+## Reading every match
+
+A feed is read in **sweeps**. A sweep is a fixed window of finished UTC days: 30 for PubMed and 60 for Crossref the first time, then from three days before the last window ended. The position is saved after every page in `ingestion_sweeps`, so a run that reaches its time limit (30 seconds of new pages) or loses the feed leaves the rest for the next run. System Health shows how many matches of the window have been read. Changing `PUBMED_QUERY` or `CROSSREF_ISSNS` starts a new full window.
+
+- PubMed continues after the last PMID read. Crossref continues from the next registration day. Neither position shifts when records are added.
+- When a record cannot be saved, the sweep stays on that page and the next run retries it. After three runs the page is passed over and the record stays listed in the run's `error_detail`.
+- An article PubMed lists but does not return counts as invalid and is listed in `error_detail`.
+
+## Schedule
+
+`vercel.json` calls `/api/cron/ingest/pubmed` and `/api/cron/ingest/crossref` once a day between 01:00 and 02:00 UTC (06:30 to 07:30 IST). Each request needs `Authorization: Bearer $CRON_SECRET`, which Vercel adds when that variable is set. Without it the endpoint answers 503 and nothing runs. Once this works, remove the ingestion step from any Claude or ChatGPT scheduled task.
+
+## When something goes wrong
+
+- A started run is always closed. If its result cannot be recorded through the usual database function, the run is closed by a direct update with its real counts.
+- A run whose process dies stops sending its per-page heartbeat. The next run of any feed marks it failed five minutes after the last heartbeat.
+- The Command Center, System Health and `get_system_status` raise an alert when a feed is stuck (30 minutes without progress), failed, or not read for 36 hours. There is no email alert.
+- Requests are tried up to four times, waiting 1, 2 and 4 seconds or what the feed asks for, up to 10 seconds.
 
 ## Classification
 
@@ -45,6 +64,6 @@ node --conditions=react-server --env-file-if-exists=.env.local --import tsx scri
 
 `--apply` writes audience labels and exclusion reasons only. It never deletes a record and never records notices. Records that would be skipped get an `excluded_reason`. An excluded record is hidden from every list, keyword search, the category counts and the pattern report; only the Filtered out choice on the Research Papers page shows it. Fetching the same paper again keeps its audience label and its exclusion.
 
-Adapters retry a transient failure once and back off on rate limits. A partial run preserves successful writes. A stale run is marked failed by the next run after five minutes. Each run also prunes idempotency keys older than 30 days.
+A partial run preserves successful writes. Each run also prunes idempotency keys older than 30 days.
 
-Use `npm run test:source` to check both live feeds without saving anything.
+Use `npm run test:source` to read both live windows in full, without saving anything, and confirm that no match is missed.

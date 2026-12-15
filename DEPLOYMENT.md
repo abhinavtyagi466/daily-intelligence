@@ -8,6 +8,39 @@
 
 > **Content reset.** Migration `20261208000100_ai_frontier_and_cognition` deletes all saved stories, papers, connections, ingestion runs and audit history, and drops the market research table. Users and memberships are kept. Take a backup first if you may need the old data: `supabase db dump --data-only --remote="$SUPABASE_DB_URL" -f backup.sql`.
 
+## Repair the migration history first
+
+Migrations applied through the SQL Editor are not recorded in Supabase's migration history. `supabase db push` then treats them as pending, including `20261208000100`, which clears all content. Do this once before any `db push`, and keep `AUTO_RELEASE` off until step 4 is clean.
+
+1. Back up to a folder outside this repository, and check that both files have content.
+
+   ```sh
+   supabase db dump --remote="$SUPABASE_DB_URL" -f ../intelligence-os-backup/schema.sql
+   supabase db dump --data-only --remote="$SUPABASE_DB_URL" -f ../intelligence-os-backup/data.sql
+   ```
+
+2. Compare the recorded history with the files. This only reads.
+
+   ```sh
+   supabase migration list --remote="$SUPABASE_DB_URL"
+   ```
+
+3. For each version missing from the remote column, confirm that its tables and functions exist, then record it. This edits the history table only and runs no migration. Never list a version that has not been applied.
+
+   ```sh
+   supabase migration repair <versions> --status applied --remote="$SUPABASE_DB_URL"
+   ```
+
+4. Preview. The only pending file may be one you have not applied yet, such as `20261216000100`. If anything else is listed, stop.
+
+   ```sh
+   supabase db push --dry-run --remote="$SUPABASE_DB_URL"
+   ```
+
+## Migration for ingestion reliability
+
+Apply `20261216000100_ingestion_reliability.sql` **before** deploying the code that uses it. It is additive and the previous release keeps working on it. If the code goes first, the dashboard shows "Ingestion is paused" and no run starts. To undo it, deploy the previous release, then run `supabase/rollback/20261216000100_ingestion_reliability.sql`. Set `CRON_SECRET` in Vercel before deploying.
+
 ## Migrations for the focus, review, learning and ingestion release
 
 Apply these five migrations in this order. They are additive: they add columns, tables and functions and delete nothing.

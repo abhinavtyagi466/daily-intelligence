@@ -8,6 +8,8 @@ Test files added with the `20261210` release:
 | --- | --- |
 | `tests/ingestion.test.ts` | Screening skips awards and supplements, labels clinical and youth studies, records correction notices, reports filtered, invalid and save-failed counts apart, finishes an all-filtered run as `completed`, filters PubMed records without a DOI, keeps legacy run reports working, and checks the default and `audience` queue |
 | `tests/insight-reviews.test.ts` | Review schemas, blind listing, idempotent submits, stale rejection after an edit, disagreement and material error rates, read and write access by role, and the connector recorded from the MCP endpoint |
+| `tests/ingestion-reliability.test.ts` | Runs close when their result cannot be recorded, feeds fail independently, windows are read to the end across runs, unsaved pages are retried, dead runs expire, requests back off, and the migration rolls back |
+| `tests/ingestion-schedule.test.ts` | Stuck, failed and overdue alerts, the scheduled endpoint's secret, and one schedule per feed |
 | `tests/learning.test.ts` | The 1, 3, 7 and 21 day schedule, reset on "again", one attempt per token, Asia/Kolkata midnight, privacy between users, refusal of non-members, and cleanup when an insight is deleted |
 | `tests/focus.test.ts` | One active question, the reason required for an answer change and its revision, re-linking evidence, member and service-role access, deleting a story, reading priorities with and without a question, and input schemas |
 | `tests/startups.test.ts` | `go_to_market` and `bootstrapped` validation and the earliest-stage sort order |

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { feedAlert, feedHealth } from "./ingestion/health";
 import { aiKind, cognitionDomain, domains, httpsUrl, runView, storyCategory } from "./story-schema";
 
 const timestamp = z.iso.datetime({ offset: true });
@@ -52,6 +53,9 @@ export const systemStatus = z.object({
   last_successful_ingestion: timestamp.nullable(),
   /** The latest fully completed run of each active research feed. */
   last_completed_by_feed: z.array(z.object({ source: z.string(), run_id: z.uuid().nullable(), completed_at: timestamp.nullable() })),
+  /** Reading position of each active feed, and anything that needs attention. */
+  feeds: z.array(feedHealth),
+  alerts: z.array(feedAlert),
 });
 
 export type WorkspaceAnalytics = z.output<typeof workspaceAnalytics>;

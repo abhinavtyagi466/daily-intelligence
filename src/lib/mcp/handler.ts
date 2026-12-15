@@ -331,7 +331,7 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
   }));
   server.registerTool("get_system_status", {
     title: "Get workspace status",
-    description: "Read stored record totals, database reachability, the latest ingestion run, and the last fully completed run of each research feed (partial runs do not count as successful).",
+    description: "Read stored record totals, database reachability, the latest ingestion run, and the last fully completed run of each research feed (partial runs do not count as successful). feeds shows how much of each feed's date window has been read; alerts lists feeds that are stuck (no progress for 30 minutes), failed or overdue, so report any alert to the user.",
     inputSchema: z.strictObject({}),
     outputSchema: systemStatus,
     annotations: readAnnotations,
@@ -367,7 +367,7 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
   }));
   server.registerTool("run_neuro_ingestion", {
     title: "Fetch new cognition and neuropsychology research",
-    description: "Use when the user asks for new research. Fetches recent human studies from PubMed (emotion, social cognition, nonverbal communication, empathy, deception, decision-making, personality) and new articles from followed psychology, neuroscience and AI journals on Crossref. Screens out supplements, awards, front matter and corrections, records corrections and retractions on papers already saved, labels clinical and child or teen studies, saves the rest as papers and records one run per feed in System Health. Then use list_cognition_insights(pending=true) to write takeaways.",
+    description: "Use when the user asks for new research. Fetches recent human studies from PubMed (emotion, social cognition, nonverbal communication, empathy, deception, decision-making, personality) and new articles from followed psychology, neuroscience and AI journals on Crossref. Screens out supplements, awards, front matter and corrections, records corrections and retractions on papers already saved, labels clinical and child or teen studies, saves the rest as papers and records one run per feed in System Health. Feeds run independently and unavailable means a run could not start. The app already runs every feed daily, so call this only for an extra run; more=true means matches remain for the next run. Then use list_cognition_insights(pending=true) to write takeaways.",
     inputSchema: z.strictObject({}),
     outputSchema: ingestionOutput,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },

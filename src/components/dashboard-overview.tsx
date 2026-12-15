@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sections } from "./dashboard-shell";
+import { FeedAlerts } from "./feed-health";
 import { FocusPanel } from "./focus-panel";
 import { DueReviewsPanel } from "./learning-review";
 import { PatternDigest } from "./patterns";
@@ -23,6 +24,7 @@ export function DashboardOverview({ client, days, role }: { client: SupabaseClie
   const { feed, reading, snapshot, analytics, patterns, runs, funded, insight } = loadWorkspaceOverview(client, days);
   return (
     <div className="panel-stack overview-panels">
+      <Suspense fallback={null}><FeedAlerts client={client} /></Suspense>
       <Suspense fallback={null}><FocusPanel client={client} role={role} /></Suspense>
       <Suspense fallback={null}><DueReviewsPanel client={client} compact /></Suspense>
       <Suspense fallback={<PanelLoading label="Loading workspace totals…" />}>

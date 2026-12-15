@@ -46,4 +46,5 @@ Four features sit on top of that:
 - Run `npm run lint`, `npm run typecheck`, `npm test` and `npm run build` for repository checks.
 - Run `npm run test:source` for the live PubMed and Crossref adapters and `npm run test:smoke` for the complete local browser, Supabase and MCP flow. [Testing](TESTING.md)
 - Review the migrations before applying them to a hosted database. The five `20261210` migrations are additive. **Migration `20261208000100` deletes all saved content** (stories, papers, connections, runs and audit history) to start the new focus from a clean slate. Back up first if you need any of it. [Database schema](DATABASE_SCHEMA.md) · [Deployment](DEPLOYMENT.md)
+- Set `CRON_SECRET` so the daily ingestion schedule can run. [Ingestion pipeline](INGESTION_PIPELINE.md#schedule)
 - Configure an OAuth provider, connect Claude or ChatGPT, and set up the scheduled research prompt. [MCP setup](MCP_SETUP.md)
