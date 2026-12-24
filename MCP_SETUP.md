@@ -91,7 +91,8 @@ Freshness: cover the 12 hours ending now (search up to 36 hours back for late it
 TRENDS AND TECHNOLOGIES
 - Sources: https://openai.com/news/, https://www.anthropic.com/news, https://deepmind.google/blog/, https://mistral.ai/news/, https://huggingface.co/blog, https://github.com/vllm-project/vllm/releases, https://developer.nvidia.com/blog/.
 - Save releases with save_ai_update kind=technology and the official announcement as canonical_url. For a paper introducing a concrete engineering method use kind=paper with technology_method=true.
-- Also save cross-source observations as kind=trend with topics, why_it_matters and watch_next. The workspace has no trend records yet, so aim for at least one trend a run when two or more sources point the same way.
+- After gathering releases, compare at least two independent primary sources supporting the same narrow observation. Two stories quoting the same announcement are not independent. State what each source actually establishes; saved coverage counts, a company benchmark or planned features are not market adoption. If none qualifies, report “No qualifying trend” and do not write a placeholder.
+- Search `kind=trend` by topic before saving. Save a qualifying synthesis with `save_ai_update`, `ai_profile.kind=trend`, nonempty `topics`, `why_it_matters` and `watch_next`. Use the signed-in dashboard origin plus `/?view=trends&trendKey=<stable-topic-slug>` (lowercase hyphenated slug) for `canonical_url`; put both primary links in `source_records`, not another story's canonical identity. Reuse the canonical link for revisions and use a stable key per revision (for example `trend-serving-cost-v1`), reusing the exact key and payload on retry. Read back with `get_story`, verify its category and sources and include the story link in the briefing.
 - Attribute benchmark claims to whoever ran them. Aim for 3-6 items.
 
 FUNDED STARTUPS

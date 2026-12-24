@@ -54,6 +54,7 @@ export async function getStory(client: SupabaseClient, id: string) {
 
 export type StoryListOptions = {
   query?: string;
+  exactCanonicalUrl?: string;
   kind?: AIKind;
   /** Restrict to stories whose primary domain is one of these codes. */
   domainCodes?: readonly string[];
@@ -85,6 +86,7 @@ export async function listStories(client: SupabaseClient, options: StoryListOpti
     `${storyFields(domainCodes?.length ? "!inner" : "")},ai_profile`,
     options.withCount === false ? undefined : { count: "exact" },
   );
+  if (options.exactCanonicalUrl) request = request.eq("canonical_url", options.exactCanonicalUrl);
   if (query) request = request.textSearch("intelligence_search", query, { config: "english", type: "websearch" });
   // New Technologies also lists papers that introduce a concrete engineering method.
   if (kind === "technology") {

@@ -67,6 +67,8 @@ Add `ai_profile` to classify the update. Each kind accepts optional `topics`, `w
 
 ### `save_ai_update`
 
+Trend writes use `/?view=trends&trendKey=<stable-topic-slug>` on the configured dashboard origin as `canonical_url`, and must provide at least two differently named and hosted primary references, `topics`, `why_it_matters` and `watch_next`. The server can check reference structure, not factual agreement or publisher independence: read the original sources before publishing. Do not reuse a release or paper URL as a trend identity. Reads of existing records are unchanged.
+
 Requires `intelligence:write`. Same fields as `upsert_story` with a required `ai_profile`. To categorize an existing update, read it with `get_story`, then reuse its canonical URL with a fresh idempotency key.
 
 ### `save_startup` and `list_startups`
