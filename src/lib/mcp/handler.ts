@@ -17,6 +17,7 @@ import {
 } from "../story-schema";
 import { AITrackerMigrationRequired, getStory, IdempotencyConflict, listRuns, listSources, listStories, upsertStory } from "../stories";
 import { createServiceClient } from "../supabase/service";
+import { trendPublicationError } from "../trend-publication";
 import { workspaceContentMap, workspaceContentMapResult } from "../workspace-content-map";
 import { deletePreviewInput, deleteRecordInput, deleteResult, workspaceDelete, WorkspaceDeleteMigrationRequired } from "../workspace-delete";
 import { getWorkspaceOverview, workspaceOverviewInput, workspaceOverviewResult } from "../workspace-overview";
@@ -158,6 +159,15 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
     }
   }
 
+  function publishStory(input: z.output<typeof storyUpsertInput>) {
+    const { idempotency_key, ...story } = input;
+    return authorized(writeScope, async (client, actor) => {
+      const error = trendPublicationError(story, config?.resource.href);
+      if (error) return failure(error);
+      return result(await upsertStory(client, story, actor, idempotency_key));
+    });
+  }
+
   const server = new McpServer({ name: "intelligence-os", version: "0.2.0" });
   server.registerTool("preview_workspace_delete", {
     title: "Preview deletion of one workspace record",
@@ -216,19 +226,15 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
     outputSchema: upsertResult,
     annotations: writeAnnotations,
     _meta: writeSecurity,
-  }, ({ idempotency_key, ...story }) => authorized(writeScope, async (client, actor) =>
-    result(await upsertStory(client, story, actor, idempotency_key)),
-  ));
+  }, publishStory);
   server.registerTool("save_ai_update", {
     title: "Save to a category page",
-    description: "Save to AI Trends (kind=trend), New Technologies (kind=technology), Research Papers (kind=paper), Funded Startups (kind=startup) or Human Cognition (kind=cognition). ai_profile.kind selects the page. Prefer save_startup and save_cognition_insight for those two pages. For papers include sourced bibliographic metadata when available. To categorize an existing update, use get_story first and reuse its canonical URL with a new idempotency key.",
+    description: "Save to AI Trends (kind=trend), New Technologies (kind=technology), Research Papers (kind=paper), Funded Startups (kind=startup) or Human Cognition (kind=cognition). ai_profile.kind selects the page. Prefer save_startup and save_cognition_insight for those two pages. For a trend, use this app’s /?view=trends&trendKey=<stable-topic-slug> as canonical URL, with at least two independently published primary references, topics, why_it_matters and watch_next. Do not reuse a release or paper URL or publish saved coverage counts as market trends. For other categories, use get_story first before reusing an existing canonical URL.",
     inputSchema: categorizedStoryUpsertInput,
     outputSchema: upsertResult,
     annotations: writeAnnotations,
     _meta: writeSecurity,
-  }, ({ idempotency_key, ...story }) => authorized(writeScope, async (client, actor) =>
-    result(await upsertStory(client, story, actor, idempotency_key)),
-  ));
+  }, publishStory);
   server.registerTool("save_startup", {
     title: "Save a funded startup",
     description: "Save a startup to Funded Startups after a sourced funding announcement. Cite the announcement as canonical_url and in source_records. summary: what the company is building, in plain words. idea: the core insight. product: what customers use today. problem_solved: whose problem and why it matters. Record amount_usd only when disclosed (convert other currencies to USD and say so in the summary). Fill startup.go_to_market (first_customer, replaced, channel) only when a first-party source (the company, its founders or its customers) states it; otherwise leave the fact out and list the gap in go_to_market.open_questions. Use round=bootstrapped for companies with no outside funding. Use list_startups first to avoid duplicates. Reuse the canonical URL to update a record.",
@@ -236,9 +242,9 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
     outputSchema: upsertResult,
     annotations: writeAnnotations,
     _meta: writeSecurity,
-  }, ({ idempotency_key, startup, topics, why_it_matters, watch_next, ...story }) => authorized(writeScope, async (client, actor) =>
-    result(await upsertStory(client, { ...story, ai_profile: { kind: "startup", startup, topics, why_it_matters, watch_next } }, actor, idempotency_key)),
-  ));
+  }, ({ startup, topics, why_it_matters, watch_next, ...story }) => publishStory({
+    ...story, ai_profile: { kind: "startup", startup, topics, why_it_matters, watch_next },
+  }));
   server.registerTool("list_startups", {
     title: "List funded startups",
     description: "Read saved startups, largest disclosed raise first by default. Filter by sector text, funding round, minimum amount in USD, or keywords across company, idea, product and investors.",
@@ -267,9 +273,9 @@ async function handleEndpoint(request: Request, endpoint: McpEndpoint) {
     outputSchema: upsertResult,
     annotations: writeAnnotations,
     _meta: writeSecurity,
-  }, ({ idempotency_key, cognition, topics, why_it_matters, watch_next, ...story }) => authorized(writeScope, async (client, actor) =>
-    result(await upsertStory(client, { ...story, ai_profile: { kind: "cognition", cognition, topics, why_it_matters, watch_next } }, actor, idempotency_key)),
-  ));
+  }, ({ cognition, topics, why_it_matters, watch_next, ...story }) => publishStory({
+    ...story, ai_profile: { kind: "cognition", cognition, topics, why_it_matters, watch_next },
+  }));
   server.registerTool("list_cognition_insights", {
     title: "List human cognition insights",
     description: "Read saved cognition insights, newest first, filtered by domain, evidence strength or keywords. Set pending=true to list ingested psychology and neuroscience papers that do not have a practical takeaway yet; by default these are general-audience papers only, so set audience to clinical, youth or all to include clinical and child or teen studies. Records screened out as supplements or notices never appear.",

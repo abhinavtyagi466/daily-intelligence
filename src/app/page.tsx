@@ -1,5 +1,6 @@
 import { Activity, Search } from "lucide-react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { AwaitingTakeaways, CognitionCards, CognitionDomainTabs, cognitionHref, type CognitionFilters } from "@/components/cognition-feed";
 import { DashboardShell, sections, type View } from "@/components/dashboard-shell";
@@ -22,6 +23,7 @@ import {
   cognitionDomain, evidenceStrength, fundingRound, fundingRoundLabels, mindDomains, paperAudience, paperAudienceLabels,
 } from "@/lib/story-schema";
 import { lastCompletedRuns, listRuns, listSources, listStories, type StoryListOptions } from "@/lib/stories";
+import { trendCanonicalUrl } from "@/lib/trend-publication";
 import { requireDashboardAccess } from "@/lib/supabase/session";
 
 export const maxDuration = 60;
@@ -189,7 +191,9 @@ export default async function Dashboard({ searchParams }: {
     const area = kind === "paper" ? (param("area") === "ai" ? "ai" : param("area") === "mind" ? "mind" : undefined) : undefined;
     const domainCodes = area === "mind" ? mindDomains : area === "ai" ? ["ai-ml", "startups"] : undefined;
     const trendDays = 14;
-    const observed = kind === "trend" && page === 1 && !query
+    const trendKey = kind === "trend" ? param("trendKey") : undefined;
+    const exactCanonicalUrl = trendKey ? trendCanonicalUrl(process.env.MCP_SERVER_URL, trendKey) : undefined;
+    const observed = kind === "trend" && page === 1 && !query && !trendKey
       ? getAIPatterns(client, trendDays, false, "ai").catch(() => {
         console.error("Could not load tracked coverage on AI Trends");
         return null;
@@ -199,12 +203,21 @@ export default async function Dashboard({ searchParams }: {
     const audienceParam = param("audience");
     const audience = kind !== "paper" ? undefined
       : audienceParam === "filtered" ? "filtered" : paperAudience.safeParse(audienceParam).data;
-    const feed = await listStories(client, {
-      query, page, size: pageSize, kind, domainCodes,
+    const feed = trendKey !== undefined && !exactCanonicalUrl ? { stories: [], count: 0 } : await listStories(client, {
+      query: trendKey === undefined ? query : undefined, page: trendKey === undefined ? page : 1,
+      size: trendKey === undefined ? pageSize : 1, kind, domainCodes, exactCanonicalUrl,
       ...(kind === "paper" ? audience === "filtered" ? { excludedOnly: true } : { audience: audience ?? "any" } : {}),
     });
+    if (trendKey !== undefined && feed.stories.length) redirect(`/stories/${feed.stories[0].id}`);
     body = (
       <div className="panel-stack">
+        {kind === "trend" && (
+          <section className="panel" aria-labelledby="editorial-trends-heading">
+            <h2 id="editorial-trends-heading">Saved editorial trends</h2>
+            <p className="panel-note">Cards below synthesize independently published evidence. Counts in tracked coverage are not evidence of market adoption.</p>
+            {trendKey !== undefined && <p className="panel-note">No trend found at this link. <Link href="/?view=trends">See all AI trends</Link></p>}
+          </section>
+        )}
         {observed && <Suspense fallback={null}><ObservedTrends data={observed} days={trendDays} /></Suspense>}
         <SearchPanel view={view} label={section.label} query={query} count={feed.count} filters={kind === "paper" ? <>
           <select className="filter-select" name="area" aria-label="Paper area" key={`area-${area}`} defaultValue={area ?? ""}>
