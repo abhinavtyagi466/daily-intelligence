@@ -1,4 +1,4 @@
-import { CircleDot, FileText, Search } from "lucide-react";
+import { ArrowUpRight, ChevronDown, CircleDot, FileText, Search } from "lucide-react";
 import Link from "next/link";
 import { skipReasonLabels, type SkipReason } from "@/lib/ingestion/classify";
 import {
@@ -61,6 +61,29 @@ export function EmptyFeed({ query, kind, hint }: { query?: string; kind?: AIKind
   );
 }
 
+export function CardDisclosure({ label, className = "", children }: { label: string; className?: string; children: React.ReactNode }) {
+  return <details className={`card-disclosure ${className}`}>
+    <summary>{label}<ChevronDown size={16} aria-hidden="true" /></summary>
+    <div className="card-disclosure-body">{children}</div>
+  </details>;
+}
+
+export function StoryCardFooter({ story, original = "Original source", children }: { story: Story; original?: string; children?: React.ReactNode }) {
+  const isEditorial = storyKind(story) === "trend";
+  const record = isEditorial
+    ? story.story_sources.find(({ source_url }) => source_url !== story.canonical_url)
+    : story.story_sources.find(({ source_url }) => source_url === story.canonical_url);
+  const url = record?.source_url ?? story.canonical_url;
+  const source = story.ai_profile?.kind === "cognition"
+    ? story.ai_profile.cognition.study.journal ?? record?.source.name
+    : record?.source.name;
+  return <div className="feed-bottom reading-card-footer">
+    <span className="reading-card-origin">{source ? `${source} · ` : ""}{storyDate(story)}</span>
+    {children}
+    <a href={url} target="_blank" rel="noreferrer">{isEditorial && record ? "Lead source" : original} <ArrowUpRight size={14} aria-hidden="true" /></a>
+  </div>;
+}
+
 export function StoryFeed({ stories, query, kind }: { stories: Story[]; query?: string; kind?: AIKind }) {
   const today = workspaceDay();
   if (!stories.length) return <EmptyFeed query={query} kind={kind} />;
@@ -68,15 +91,16 @@ export function StoryFeed({ stories, query, kind }: { stories: Story[]; query?: 
     <ul className="feed">
       {stories.map((story) => {
         const profile = story.ai_profile;
+        const category = storyKind(story);
         const startup = profile?.kind === "startup" ? profile.startup : undefined;
         const cognition = profile?.kind === "cognition" ? profile.cognition : undefined;
         const todayLabel = storyTodayLabel(story.original_published_at, story.first_seen_at, today);
         return (
-        <li key={story.id} className={todayLabel === "Published today" ? "today-update" : undefined}>
+        <li key={story.id} className={`reading-card${todayLabel === "Published today" ? " today-update" : ""}`} data-category={category}>
           <div className="feed-meta">
             {todayLabel && <span className={todayLabel === "Published today" ? "today-badge" : "muted"}>{todayLabel}</span>}
             <span className={cognition ? "domain-tag mind-tag" : "domain-tag"}>{cognition ? cognitionDomainLabels[cognition.domain] : story.domain.name}</span>
-            <span>{kindLabels[storyKind(story)]}</span>
+            <span className="reading-category">{kindLabels[category]}</span>
             {cognition && <EvidenceBadge strength={cognition.study.evidence_strength} />}
             {profile?.kind === "paper" && profile.paper?.peer_review_status === "preprint" && <span>Preprint</span>}
             {story.audience && story.audience !== "general" && <span className="audience-tag">{paperAudienceLabels[story.audience]}</span>}
@@ -94,16 +118,11 @@ export function StoryFeed({ stories, query, kind }: { stories: Story[]; query?: 
               <span>{startup.sector}</span>
             </div>
           )}
-          <p>{cognition ? cognition.finding : story.summary}</p>
+          <p className="reading-summary">{cognition ? cognition.finding : story.summary}</p>
           {cognition && <p className="takeaway"><strong>Reading people: </strong>{cognition.practical_takeaway}</p>}
-          {profile?.topics?.length ? (
-            <ul className="topic-list">{profile.topics.slice(0, 6).map((keyword) => <li key={keyword}>{keyword}</li>)}</ul>
-          ) : null}
-          <div className="feed-bottom">
-            <span>{story.story_sources.length} {story.story_sources.length === 1 ? "source record" : "source records"}</span>
-            <span>{storyDate(story)}</span>
-            <a href={story.canonical_url} target="_blank" rel="noreferrer">Open original</a>
-          </div>
+          <StoryCardFooter story={story}>
+            <Link href={`/stories/${story.id}`} prefetch={false}>Read details</Link>
+          </StoryCardFooter>
         </li>
         );
       })}

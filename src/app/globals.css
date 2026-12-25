@@ -572,3 +572,69 @@ h1 { font-size: clamp(1.9rem, 3.6vw, 2.6rem); font-weight: 725; letter-spacing: 
   .run-summary, .panel-note, .pattern-chart, .connections-group, .analytics-daily, .analytics-domains, .learning-strip p { padding: .85rem .9rem; }
   .queue-intro { padding-inline: .9rem; }
 }
+
+
+/* Reading surfaces: colour identifies the desk, while the body stays neutral and quiet. */
+[data-category] { --desk-ink: var(--muted); --desk-wash: var(--field); }
+[data-category="trend"] { --desk-ink: #ffabcb; --desk-wash: #46243a; }
+[data-category="technology"] { --desk-ink: #96d5ff; --desk-wash: #193b53; }
+[data-category="startup"] { --desk-ink: #ffcb83; --desk-wash: #49341d; }
+[data-category="cognition"] { --desk-ink: var(--mind); --desk-wash: var(--mind-soft); }
+[data-category="paper"] { --desk-ink: #8ce4bf; --desk-wash: #173e35; }
+[data-theme="light"] [data-category="trend"] { --desk-ink: #8a295b; --desk-wash: #fce7f1; }
+[data-theme="light"] [data-category="technology"] { --desk-ink: #17557b; --desk-wash: #e5f3ff; }
+[data-theme="light"] [data-category="startup"] { --desk-ink: #754607; --desk-wash: #fff0d8; }
+[data-theme="light"] [data-category="paper"] { --desk-ink: #11654d; --desk-wash: #e2f6ee; }
+
+.skip-workspace { position: fixed; top: .5rem; left: .5rem; z-index: 30; transform: translateY(-150%); background: var(--panel); padding: .7rem; border-radius: 8px; }
+.skip-workspace:focus { transform: none; }
+.reading-deck { max-width: 76ch; }
+.reading-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem; padding-block: 1rem; }
+.reading-toolbar .search-form { flex-wrap: wrap; width: 100%; max-width: none; }
+.reading-toolbar .search-input { order: -2; flex: 1 1 min(12rem, 100%); }
+.reading-toolbar .search-form > .button { margin-inline-start: auto; }
+.reading-toolbar .filter-select { max-width: 100%; }
+.reading-filter-status { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; color: var(--muted); font-size: .85rem; }
+.reading-board:has(.reading-card), .overview-news { background: transparent; border: 0; }
+.reading-board .search-heading, .overview-news > .panel-heading { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.feed:has(> .reading-card) { display: grid; min-width: 0; gap: .8rem; padding-block: .85rem; }
+.feed > .reading-card, .feed > .reading-card + .reading-card { border: 1px solid var(--line); border-inline-start: 3px solid var(--desk-ink); border-radius: 12px; background: var(--panel); padding: clamp(.95rem, 2vw, 1.3rem); }
+.feed > .reading-card.today-update { border-block-start-color: var(--desk-ink); }
+.reading-category { border-radius: 999px; padding: .18rem .62rem; background: var(--desk-wash); color: var(--desk-ink); font-weight: 680; }
+.reading-card .feed-meta { row-gap: .45rem; }
+.feed .reading-card h3 { margin: .56rem 0 .38rem; max-width: 68ch; color: var(--text); font-size: clamp(1.05rem, 1vw + .72rem, 1.3rem); line-height: 1.3; text-wrap: pretty; }
+.feed .reading-card p { max-width: 76ch; }
+.feed .reading-card > p, .feed .reading-card .takeaway-box p { -webkit-line-clamp: 3; color: var(--text); line-height: 1.6; }
+.feed .reading-card .finding, .feed .reading-card .takeaway-box p { display: block; overflow: visible; }
+.reading-card .reading-card-footer { display: flex; gap: .45rem .95rem; padding-top: .65rem; margin-top: .75rem; border-top: 1px solid var(--line); }
+.reading-card .reading-card-footer > span:first-child { display: inline; flex: 1 1 12rem; }
+.reading-card .reading-card-footer > a { display: inline-flex; align-items: center; gap: .23rem; margin-left: 0; }
+.reading-card .takeaway-box { border-color: var(--line); background: color-mix(in srgb, var(--desk-wash) 55%, var(--panel)); }
+.card-disclosure { min-width: 0; margin-top: .65rem; }
+.card-disclosure > summary { display: flex; align-items: center; justify-content: space-between; gap: .7rem; min-height: 44px; padding: .45rem .7rem; width: fit-content; max-width: 100%; border-radius: 8px; color: var(--text); background: var(--field); border: 1px solid var(--line); cursor: pointer; font-size: .88rem; font-weight: 620; list-style: none; }
+.card-disclosure > summary::-webkit-details-marker { display: none; }
+.card-disclosure > summary:focus-visible, .filter-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.card-disclosure > summary svg { flex: none; color: var(--muted); }
+.card-disclosure[open] > summary svg { transform: rotate(180deg); }
+.card-disclosure-body { display: grid; gap: .7rem; padding-top: .7rem; }
+.feed .card-disclosure-body p { display: block; overflow: visible; }
+.reading-card .startup-facts { margin-block: 0; }
+
+.overview-panels .metric-link[data-category] { color: var(--desk-ink); background: var(--desk-wash); }
+.overview-panels .metric-link[data-category] .metric-label, .overview-panels .metric-link[data-category] .metric-label svg { color: var(--desk-ink); }
+.overview-panels .metric-link[data-category]:hover { border-color: var(--desk-ink); }
+.overview-support > summary { width: 100%; }
+.overview-support .card-disclosure-body { gap: 1rem; }
+.overview-news > .panel-heading { margin-bottom: 0; }
+@media (max-width: 720px) {
+  .reading-toolbar .search-form { align-items: start; }
+  .reading-toolbar .search-form > .button { margin: 0; }
+  .reading-toolbar .search-input { flex-basis: 8rem; }
+  .reading-toolbar .search-input input, .reading-toolbar select { font-size: 1rem; }
+  .reading-filter-status { min-height: 32px; }
+  .reading-card .reading-card-footer { gap: 0 .9rem; }
+  .reading-card .reading-card-footer > span:first-child { flex: 1 0 100%; }
+  .overview-panels .feed > .reading-card .reading-card-footer > span:first-child { display: inline; }
+  .overview-panels .ai-metric-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; background: none; border: 0; overflow: visible; }
+  .overview-panels .ai-metric-grid .metric, .overview-panels .ai-metric-grid .metric + .metric { border: 1px solid var(--line); border-radius: 9px; min-height: 58px; }
+}

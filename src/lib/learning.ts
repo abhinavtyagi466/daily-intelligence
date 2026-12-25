@@ -118,7 +118,7 @@ const dueStoryFields = `
 
 /** The insights due for the signed-in user today, with the Human Cognition filters applied. */
 export async function listDueStories(client: SupabaseClient, options: {
-  dueIds: string[]; cognitionDomain?: CognitionDomain; strength?: EvidenceStrength; query?: string; page: number; size: number;
+  dueIds: string[]; cognitionDomain?: CognitionDomain; strength?: EvidenceStrength; query?: string; sort?: "recent" | "oldest"; page: number; size: number;
 }): Promise<{ stories: Story[]; count: number }> {
   if (!options.dueIds.length) return { stories: [], count: 0 };
   let request = client.from("stories").select(dueStoryFields, { count: "exact" })
@@ -127,7 +127,7 @@ export async function listDueStories(client: SupabaseClient, options: {
   if (options.cognitionDomain) request = request.eq("ai_profile->cognition->>domain", options.cognitionDomain);
   if (options.strength) request = request.eq("ai_profile->cognition->study->>evidence_strength", options.strength);
   const first = (options.page - 1) * options.size;
-  const { data, count, error } = await request.order("intelligence_date", { ascending: false }).order("id")
+  const { data, count, error } = await request.order("intelligence_date", { ascending: options.sort === "oldest" }).order("id")
     .range(first, first + options.size - 1);
   if (error?.code === "PGRST103") return { stories: [], count: count ?? 0 };
   if (error) throw new Error("Could not load insights due for review");
