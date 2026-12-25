@@ -64,7 +64,7 @@ export type StoryListOptions = {
   sector?: string;
   minFundingUsd?: number;
   /** "earliest": bootstrapped/undisclosed raises first, then smallest disclosed raise, newest first on ties. */
-  sort?: "recent" | "funding" | "earliest";
+  sort?: "recent" | "oldest" | "funding" | "earliest";
   /**
    * Research audience label. "general" also matches unlabelled stories; "any" or omitted applies no
    * audience filter. Records excluded by screening are always hidden unless `excludedOnly` is set.
@@ -105,7 +105,7 @@ export async function listStories(client: SupabaseClient, options: StoryListOpti
   else if (options.audience && options.audience !== "any") request = request.eq("audience", options.audience);
   if (options.sort === "funding") request = request.order("funding_usd", { ascending: false, nullsFirst: false });
   if (options.sort === "earliest") request = request.order("funding_usd", { ascending: true, nullsFirst: true });
-  const response = await request.order("intelligence_date", { ascending: false })
+  const response = await request.order("intelligence_date", { ascending: options.sort === "oldest" })
     .order("id").range(first, first + size - 1);
   const { data, count, error } = response;
   if (error?.code === "PGRST103" && first > 0) {

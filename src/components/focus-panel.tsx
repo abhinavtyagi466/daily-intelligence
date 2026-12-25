@@ -20,10 +20,12 @@ function counts(focus: ResearchFocus) {
 }
 
 /** The pinned research question on the Command Center. */
-export async function FocusPanel({ client, role }: { client: SupabaseClient; role: Role }) {
+export async function FocusPanel({ client, role, data }: {
+  client: SupabaseClient; role: Role; data?: ReturnType<typeof getResearchFocusIfReady>;
+}) {
   let focus: ResearchFocus | null;
   try {
-    focus = await getResearchFocusIfReady(client);
+    focus = await (data ?? getResearchFocusIfReady(client));
   } catch {
     console.error("Could not load the research focus on the Command Center");
     return null;

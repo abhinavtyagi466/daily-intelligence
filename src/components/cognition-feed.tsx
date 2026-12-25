@@ -7,8 +7,8 @@ import {
 } from "@/lib/story-schema";
 import { formatReviewDay, nextReviewStep, type LearningCard } from "@/lib/learning";
 import { LearningAttemptForm, LearningRatingForm } from "./learning-attempt";
-import { MobileDetails, ScrollTabs } from "./mobile-layout";
-import { EmptyFeed, EvidenceBadge, storyDate } from "./research-feed";
+import { ScrollTabs } from "./mobile-layout";
+import { CardDisclosure, EmptyFeed, EvidenceBadge, storyDate, StoryCardFooter } from "./research-feed";
 
 type CognitionStory = Story & { ai_profile: Extract<NonNullable<Story["ai_profile"]>, { kind: "cognition" }> };
 const isInsight = (story: Story): story is CognitionStory => story.ai_profile?.kind === "cognition";
@@ -17,6 +17,8 @@ export type CognitionFilters = {
   domain?: CognitionDomain; strength?: EvidenceStrength; learn: boolean; query: string;
   /** Learning mode limited to the signed-in user's insights due for review today. */
   due?: boolean;
+  sort?: "recent" | "oldest";
+  includeAll?: boolean;
 };
 
 export function cognitionHref(filters: Partial<CognitionFilters>) {
@@ -26,18 +28,20 @@ export function cognitionHref(filters: Partial<CognitionFilters>) {
   if (filters.learn) params.set("learn", "1");
   if (filters.learn && filters.due) params.set("due", "1");
   if (filters.query) params.set("q", filters.query);
+  if (filters.sort === "oldest") params.set("sort", "oldest");
+  if (filters.includeAll) params.set("audience", "all");
   return `/?${params}`;
 }
 
 export function CognitionDomainTabs({ filters, counts }: {
-  filters: CognitionFilters; counts: Partial<Record<CognitionDomain, number>>;
+  filters: CognitionFilters; counts?: Partial<Record<CognitionDomain, number>>;
 }) {
   return (
     <ScrollTabs className="range-tabs domain-tabs" label="Cognition domains" current={filters.domain ?? "all"}>
-      <Link href={cognitionHref({ ...filters, domain: undefined })} aria-current={!filters.domain ? "true" : undefined}>All domains</Link>
+      <Link prefetch={false} href={cognitionHref({ ...filters, domain: undefined })} aria-current={!filters.domain ? "true" : undefined}>All domains</Link>
       {cognitionDomain.options.map((domain) => (
-        <Link key={domain} href={cognitionHref({ ...filters, domain })} aria-current={filters.domain === domain ? "true" : undefined}>
-          {cognitionDomainLabels[domain]}{counts[domain] ? <span className="tab-count">{counts[domain]}</span> : null}
+        <Link key={domain} prefetch={false} href={cognitionHref({ ...filters, domain })} aria-current={filters.domain === domain ? "true" : undefined}>
+          {cognitionDomainLabels[domain]}{counts?.[domain] ? <span className="tab-count">{counts[domain]}</span> : null}
         </Link>
       ))}
     </ScrollTabs>
@@ -71,7 +75,7 @@ export function CognitionCards({ stories, filters, learning = {} }: {
       <div className="empty">
         <CalendarCheck size={24} />
         <h3>Nothing due today</h3>
-        <p><Link href={cognitionHref({ ...filters, due: false })}>Keep learning new insights</Link></p>
+        <p><Link prefetch={false} href={cognitionHref({ ...filters, due: false })}>Keep learning new insights</Link></p>
       </div>
     );
   }
@@ -93,14 +97,11 @@ export function CognitionCards({ stories, filters, learning = {} }: {
           </>
         );
         return (
-          <li key={story.id} id={`insight-${story.id}`}>
+          <li key={story.id} id={`insight-${story.id}`} className="reading-card" data-category="cognition">
             <div className="feed-meta">
-              <span className="domain-tag mind-tag">{cognitionDomainLabels[cognition.domain]}</span>
+              <span className="reading-category">{cognitionDomainLabels[cognition.domain]}</span>
               <EvidenceBadge strength={study.evidence_strength} />
-              <span className="wide-only">{studyDesignLabels[study.design]}</span>
-              {study.sample_size && <span className="wide-only">n = {study.sample_size.toLocaleString("en-IN")}</span>}
-              <span className="wide-only">{study.peer_reviewed ? "Peer reviewed" : "Not peer reviewed"}</span>
-              <span className="wide-only">{replicationLabels[study.replication]}</span>
+              {!study.peer_reviewed && <span>Not peer reviewed</span>}
             </div>
             <h3><Link href={`/stories/${story.id}`} prefetch={false}>{story.title}</Link></h3>
             <p className="finding"><strong>Finding: </strong>{cognition.finding}</p>
@@ -108,20 +109,15 @@ export function CognitionCards({ stories, filters, learning = {} }: {
               <h4><Lightbulb size={15} aria-hidden="true" /> How to read people with this</h4>
               {filters.learn ? <LearningStep storyId={story.id} card={learning[story.id]} takeaway={takeaway} /> : takeaway}
             </div>
-            <MobileDetails label="Caveats and study details">
+            <CardDisclosure label="Caveats and study details">
               <p className="caveat"><strong>Caveats: </strong>{cognition.caveats}</p>
               <p className="study-facts">
                 {[studyDesignLabels[study.design], study.sample_size && `n = ${study.sample_size.toLocaleString("en-IN")}`,
                   study.peer_reviewed ? "Peer reviewed" : "Not peer reviewed", replicationLabels[study.replication],
                   study.journal, study.population].filter(Boolean).join(" · ")}
               </p>
-            </MobileDetails>
-            <div className="feed-bottom">
-              {study.journal && <span className="wide-only">{study.journal}</span>}
-              {study.population && <span className="wide-only">{study.population}</span>}
-              <span>{storyDate(story)}</span>
-              <a href={story.canonical_url} target="_blank" rel="noreferrer">Open study</a>
-            </div>
+            </CardDisclosure>
+            <StoryCardFooter story={story} original="Original study" />
           </li>
         );
       })}
